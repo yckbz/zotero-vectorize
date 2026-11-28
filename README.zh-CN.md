@@ -4,12 +4,22 @@
 
 在 Zotero 中按语义搜索文献，找到 PDF 中的相关段落，再直接打开对应页面。Zotero Vectorize 是一款以本地运行为主的桌面插件，支持中文查英文文献、英文查中文文献。
 
+<p align="center">
+  <img src="docs/images/command-palette-cross-lingual.png" width="760" alt="命令面板：中文查询召回英文论文，并列出命中的 PDF 段落和页码">
+  <br>
+  <sub>中文查询召回英文论文，并列出命中段落及其 PDF 页码。</sub>
+</p>
+
 ## 安装与第一次搜索
 
 1. 从 [GitHub Releases](https://github.com/yckbz/zotero-vectorize/releases) 下载 `zotero-vectorize.xpi`，也可以[从源码构建](#从源码构建)。
 2. 在 Zotero 打开**工具 → 插件**，点齿轮图标，选择**从文件安装插件…**，选中下载的 XPI。
 3. 打开 **Zotero 设置 → Zotero Vectorize**，点击**下载 / 校验本地模型**，安装默认的多语言 MiniLM 模型。首次下载需要联网，文件准备好后推理在本机运行。
 4. 在 Zotero 顶部搜索框输入查询，或用 macOS 的 **⌘K**、Windows 或 Linux 的 **Ctrl+K** 打开命令面板。可选择**混合**、**元数据**或**全文段落**，并在全部文献和当前分类之间切换。选择结果中的段落即可打开对应的 PDF 页面。
+
+<p align="center">
+  <img src="docs/images/toolbar-search-popover.png" width="600" alt="Zotero 顶部搜索框下方显示的语义搜索结果">
+</p>
 
 在文献详情面板打开**语义相似文献**，可以查看库中与当前条目相关的文献。
 
@@ -23,6 +33,10 @@
 - 设置页按**已向量化 / 已索引**显示文献和分块数量。例如，分块显示 `0 / 100` 表示 100 个分块已可用文本检索，向量数为 0。可点**立即增量索引**主动检查变更。
 - PDF 默认**切片长度 1024 字符、重叠 128 字符、每份附件最多 64 页**。页数设为 **0** 可索引全部页面。调整切片或页数上限后，使用**全量重建索引**将新设置应用到已索引的 PDF。
 - 大文献库首次建立向量索引需要时间。后续增量扫描会复用未变化的记录。
+
+<p align="center">
+  <img src="docs/images/index-status.png" width="560" alt="插件设置中的索引状态">
+</p>
 
 ## 向量化引擎
 
@@ -49,8 +63,6 @@
 ## 在 Agent 中使用 Zotero Vectorize
 
 在 **Zotero 设置 → Zotero Vectorize → Agent 接入（MCP）** 中启用本机 MCP。点击**复制 Codex 配置**，将内容添加到用户级的 `~/.codex/config.toml`，然后重启 Codex。复制的配置包含访问令牌。使用期间请保持 Zotero 运行。
-
-MCP 已在 macOS 的 Zotero 10.0.9 上验证。
 
 `http://127.0.0.1:23124/mcp` 接收本机只读请求。`search_papers` 使用「我的文库」已有索引，返回题录、候选段落及 PDF 页链接，也可按准确的分类路径限定搜索范围。只有题录的条目仍可通过混合或元数据模式搜到。`read_pdf_pages` 从指定附件读取最多三页连续正文，可以读取超出搜索索引页数上限的页面。附件文件缺失或页面没有可提取文字时，会返回明确状态。
 

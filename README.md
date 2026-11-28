@@ -4,6 +4,12 @@
 
 Search your Zotero library by meaning, find the relevant passage in a PDF, and open the matching page in Zotero’s reader. Zotero Vectorize is a desktop plugin designed for local use. It can retrieve English papers from Chinese queries and Chinese papers from English queries.
 
+<p align="center">
+  <img src="docs/images/command-palette-cross-lingual.png" width="760" alt="Command palette: a Chinese query finds an English paper with matching PDF passages and page numbers">
+  <br>
+  <sub>A Chinese query finds an English paper, with matching passages and their PDF pages.</sub>
+</p>
+
 ## Install and search
 
 1. Download `zotero-vectorize.xpi` from [GitHub Releases](https://github.com/yckbz/zotero-vectorize/releases). You can also [build the package from source](#build-from-source).
@@ -11,11 +17,15 @@ Search your Zotero library by meaning, find the relevant passage in a PDF, and o
 3. In **Zotero Settings → Zotero Vectorize**, select **Download / Verify Model** to set up the default multilingual MiniLM model. The initial model download requires an internet connection. Inference runs locally after the assets are installed.
 4. Type in Zotero’s toolbar search box or open the command palette with **⌘K** on macOS or **Ctrl+K** on Windows or Linux. Choose **Hybrid**, **Metadata**, or **Fulltext**, and search the whole library or the current collection. Select a passage to jump to its PDF page.
 
+<p align="center">
+  <img src="docs/images/toolbar-search-popover.png" width="600" alt="Semantic results shown beneath Zotero's toolbar search box">
+</p>
+
 Open **Semantically Similar Papers** in the item pane to browse related papers from your library.
 
 Cross-language semantic search uses the selected embedding model. In Search Settings, you can enable plain-digit matching to find formatted digits such as `x₂` or `x²` with `x2`.
 
-The package declares Zotero 7.0 as its minimum version. Desktop integration has been tested on Zotero 10.0.9 on macOS. Windows and Linux desktop validation is pending.
+The package declares Zotero 7.0 as its minimum version.
 
 ## Indexing
 
@@ -23,6 +33,10 @@ The package declares Zotero 7.0 as its minimum version. Desktop integration has 
 - The settings page shows **vectorized / indexed** counts for items and passages. For example, `0 / 100` passages means 100 passages are searchable as text and zero have vectors. Use **Index Missing / Changed** to start an incremental scan.
 - The PDF defaults are **1,024 characters per chunk**, **128 characters of overlap**, and **64 pages per attachment**. Set the page limit to **0** to index all pages. Run **Rebuild All** to apply changed chunking or page limits to already indexed PDFs.
 - The first vector indexing pass can take time on large libraries. Afterward, incremental scans reuse unchanged records.
+
+<p align="center">
+  <img src="docs/images/index-status.png" width="560" alt="Index status in the plugin settings">
+</p>
 
 ## Embedding engines
 
@@ -49,8 +63,6 @@ Receivers switch to a new index after all its parts arrive and pass validation. 
 ## Use Zotero Vectorize from an agent
 
 In **Zotero Settings → Zotero Vectorize → Agent access (MCP)**, turn on **Enable local MCP**. Use **Copy Codex configuration** to add the server to your user-level `~/.codex/config.toml`, then restart Codex. The copied configuration contains the access token. Keep Zotero running while using the server.
-
-MCP has been verified on Zotero 10.0.9 on macOS.
 
 The endpoint at `http://127.0.0.1:23124/mcp` serves read-only requests from the same computer. `search_papers` searches the existing **My Library** index and returns metadata, candidate passages and PDF page links. It can restrict the search to a collection by its exact path. Items without PDFs still appear in hybrid and metadata searches. `read_pdf_pages` reads up to three consecutive pages directly from a specified attachment, including pages beyond the configured search indexing limit. Missing files and pages with no extractable text have explicit statuses.
 
