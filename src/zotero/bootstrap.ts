@@ -8,6 +8,7 @@ import { TopSearchPopover } from './ui/search-popover.ts';
 import { CommandPalette } from './ui/command-palette.ts';
 import { registerSimilarPapersSection } from './ui/item-pane-section.ts';
 import { openPluginPreferences } from './ui/render-utils.ts';
+import { installWebGlobals } from './web-globals.ts';
 
 interface WindowUiHandles {
   popover: TopSearchPopover;
@@ -221,6 +222,10 @@ function startup(data: { id: string; version: string; rootURI: string }, _reason
 }
 
 async function startPlugin(data: { version: string; rootURI: string }): Promise<void> {
+  const missingGlobals = installWebGlobals();
+  if (missingGlobals.length) {
+    Zotero.logError(new Error(`Zotero Vectorize: unavailable web globals: ${missingGlobals.join(', ')}`));
+  }
   pluginRootURI = data.rootURI;
   const resources = Components.classes['@mozilla.org/network/protocol;1?name=resource']
     .getService(Components.interfaces.nsIResProtocolHandler);

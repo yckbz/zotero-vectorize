@@ -40,12 +40,14 @@ export interface ComponentsNamespace {
   interfaces: Record<string, unknown> & { nsIAsyncInputStream: { readonly WAIT_CLOSURE_ONLY: number } };
   utils: {
     cloneInto<T>(obj: T, targetScope: any, options?: Record<string, any>): T;
+    importGlobalProperties(names: string[]): void;
   };
 }
 
 export interface ServicesNamespace {
   io: { newURI(uri: string): unknown };
-  appShell: { hiddenDOMWindow: Window & typeof globalThis };
+  /** hiddenDOMWindow only exists on macOS since Zotero 8; elsewhere reading it throws NS_ERROR_FAILURE. */
+  appShell: { readonly hiddenDOMWindow: Window & typeof globalThis };
   tm: { mainThread: unknown };
   wm: {
     getMostRecentWindow(type: string): any;

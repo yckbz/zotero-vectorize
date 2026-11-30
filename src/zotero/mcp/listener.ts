@@ -1,5 +1,6 @@
 import type { VectorizeService } from '../service.ts';
 import { createMcpRequestHandler } from './tools.ts';
+import { installWebGlobals } from '../web-globals.ts';
 
 const PATH = '/mcp';
 const MAX_BODY_BYTES = 32_768;
@@ -44,16 +45,10 @@ function sendStatus(request: GeckoRequest, response: GeckoResponse, status: numb
 }
 
 export function startMcpListener(service: VectorizeService, version: string, port: number, token: string): () => Promise<void> {
-  // Zotero's bootstrap sandbox does not import the Fetch constructors.
-  const platform = Services.appShell.hiddenDOMWindow;
-  Object.assign(globalThis, {
-    Request: platform.Request,
-    Response: platform.Response,
-    Headers: platform.Headers,
-    AbortController: platform.AbortController,
-    AbortSignal: platform.AbortSignal,
-    ReadableStream: platform.ReadableStream,
-  });
+  // The MCP SDK needs Request/Response/Headers, AbortController/AbortSignal, and ReadableStream.
+  // bootstrap installs them already; repeating it here is cheap and keeps the listener self-contained.
+  const missing = installWebGlobals();
+  if (missing.length) throw new Error(`Zotero MCP cannot start without: ${missing.join(', ')}`);
   const { HttpServer } = ChromeUtils.importESModule<{ HttpServer: new () => GeckoHttpServer }>(
     'chrome://remote/content/server/httpd.sys.mjs'
   );

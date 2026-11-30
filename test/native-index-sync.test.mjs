@@ -1199,8 +1199,8 @@ async function testLocalDownload(t, draftDownload, switchModel = false) {
   const { createDevice } = await setup(t);
   const device = await createDevice('device', 0, 'off');
   device.flags.useLocalOnnx = true;
-  const { Services, Worker } = globalThis;
-  t.after(() => { globalThis.Services = Services; globalThis.Worker = Worker; });
+  const { Services, Worker, fetch } = globalThis;
+  t.after(() => { globalThis.Services = Services; globalThis.Worker = Worker; globalThis.fetch = fetch; });
   globalThis.IOUtils.readUTF8 = (file) => fs.readFile(file, 'utf8');
   globalThis.Worker = class {
     addEventListener(type, callback) {
@@ -1223,7 +1223,8 @@ async function testLocalDownload(t, draftDownload, switchModel = false) {
     activeRequest.resolve(signal);
     return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
   };
-  globalThis.Services = { appShell: { hiddenDOMWindow: { fetch: fetchModelAsset, AbortController, crypto } } };
+  globalThis.fetch = fetchModelAsset;
+  globalThis.Services = { appShell: { get hiddenDOMWindow() { throw new Error('NS_ERROR_FAILURE: no hidden window on Windows/Linux'); } } };
 
   const service = await device.start();
   if (!draftDownload && !switchModel) {

@@ -280,7 +280,7 @@ test('Closing the HTTP socket aborts the tool and clears the disconnect watcher'
     stop(callback) { callback(); }
   }
   const mainThread = {};
-  globalThis.Services = { appShell: { hiddenDOMWindow: globalThis }, tm: { mainThread } };
+  globalThis.Services = { appShell: { get hiddenDOMWindow() { throw new Error('NS_ERROR_FAILURE: no hidden window on Windows/Linux'); } }, tm: { mainThread } };
   globalThis.Components = { interfaces: { nsIAsyncInputStream: { WAIT_CLOSURE_ONLY: 1 } } };
   globalThis.ChromeUtils = { importESModule: (uri) => uri.endsWith('httpd.sys.mjs')
     ? { HttpServer }

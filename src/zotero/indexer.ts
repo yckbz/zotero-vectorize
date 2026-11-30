@@ -747,8 +747,8 @@ export class BackgroundIndexer {
         }
         if (this.cancelled || this.disposed || !this.isCurrent(work)) return null;
         const timeoutMessage = strings.indexReadTimeout(strings.indexReadingPdf, title, this.readTimeoutMs / 1000);
-        // Zotero's bootstrap sandbox omits DOM globals like AbortController when MCP is off,
-        // so keep read-cancellation state in plain JS instead of depending on global AbortController.
+        // Zotero's bootstrap sandbox has no native AbortController (bootstrap installs one via web-globals.ts),
+        // so keep read-cancellation state in plain JS and never let indexing depend on that installation.
         let readAborted = false;
         let readAbortReason: unknown;
         const abortRead = (reason?: unknown): void => {

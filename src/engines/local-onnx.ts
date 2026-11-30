@@ -6,14 +6,20 @@ export const ONNX_WORKER_RESOURCE = 'zotero-vectorize-workers';
 const DOWNLOAD_IDLE_TIMEOUT_MS = 30_000;
 const BUFFERED_DOWNLOAD_TIMEOUT_MS = 15 * 60_000;
 
-function downloadPlatform(): Pick<typeof globalThis, 'AbortController' | 'fetch' | 'crypto'> {
-  // Zotero's bootstrap sandbox does not expose the DOM networking globals.
-  return typeof Services === 'undefined' ? globalThis : Services.appShell.hiddenDOMWindow;
+// bootstrap installs AbortController into the plugin sandbox (see zotero/web-globals.ts). Look globals
+// up when a download runs, never at construction, so a missing global cannot break search or indexing.
+export function createModelDownloadController(): AbortController {
+  if (typeof AbortController !== 'function') {
+    throw new Error('AbortController is not available in this Zotero runtime; cannot download the model');
+  }
+  return new AbortController();
 }
 
-export function createModelDownloadController(): AbortController {
-  const { AbortController } = downloadPlatform();
-  return new AbortController();
+function defaultFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  if (typeof fetch !== 'function') {
+    return Promise.reject(new Error('fetch is not available in this Zotero runtime; cannot download the model'));
+  }
+  return fetch(input, init);
 }
 
 export interface LocalFileSystem {
@@ -120,8 +126,7 @@ export class LocalOnnxProvider implements EmbeddingProvider {
     this.workerScriptUrl = options.workerScriptUrl;
     this.fs = options.fs ?? createZoteroFileSystem();
     this.workerFactory = options.workerFactory ?? ((url) => new Worker(url, { type: 'module' }));
-    const platform = downloadPlatform();
-    this.fetchFn = options.fetchFn ?? platform.fetch.bind(platform);
+    this.fetchFn = options.fetchFn ?? defaultFetch;
 
     const preset = findPreset('local-onnx', this.model);
     this.detectedDim = preset?.dimensions ?? 384;
@@ -520,7 +525,7 @@ export class LocalOnnxProvider implements EmbeddingProvider {
       });
     }
 
-    const suffix = tasks.length ? `.part-${downloadPlatform().crypto.randomUUID()}` : '';
+    const suffix = tasks.length ? `.part-${crypto.randomUUID()}` : '';
     for (let i = 0; i < tasks.length; i++) {
       const task = tasks[i];
       signal.throwIfAborted();
