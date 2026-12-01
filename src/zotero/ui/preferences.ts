@@ -6,6 +6,8 @@ import { MODEL_PRESETS } from '../../engines/provider.ts';
 import { REPOSITORY_URL, resolveUiLocale } from '../config.ts';
 import { getStrings } from '../i18n.ts';
 import { el } from './render-utils.ts';
+import { MCP_CLIENT_NAMES, type McpClient } from '../mcp/clients.ts';
+import type { McpController } from '../mcp/controller.ts';
 
 function getService(): VectorizeService | null {
   return (Zotero as any).Vectorize ?? null;
@@ -824,45 +826,53 @@ class VectorizePreferencesController {
     }
 
     const mcp = Zotero.VectorizeMcp;
-    if (mcp) {
-      const toggle = el(doc, 'input', { type: 'checkbox' }) as HTMLInputElement;
-      const copy = el(doc, 'button', { type: 'button', className: 'zv-btn' }, [s.prefMcpCopy]) as HTMLButtonElement;
-      const status = el(doc, 'div', { className: 'zv-hint', role: 'status' });
-      const update = () => {
-        const state = mcp.getState();
-        toggle.checked = state.running;
-        copy.disabled = !state.running;
-        status.textContent = state.failed ? s.prefMcpStartError : state.running ? mcp.url : '';
-      };
-      toggle.addEventListener('change', async () => {
-        toggle.disabled = true;
-        copy.disabled = true;
-        await mcp.setEnabled(toggle.checked);
-        toggle.disabled = false;
-        update();
-      });
-      copy.addEventListener('click', () => {
-        try {
-          mcp.copyCodexConfig();
-          status.textContent = s.prefMcpCopied;
-        } catch {
-          status.textContent = s.prefMcpCopyError;
-        }
-      });
-      update();
-      this.container.appendChild(el(doc, 'div', { className: 'zv-pref-card' }, [
-        el(doc, 'h2', { className: 'zv-pref-h2' }, [s.prefMcpTitle]),
-        el(doc, 'p', { className: 'zv-hint' }, [s.prefMcpHint]),
-        el(doc, 'label', { className: 'zv-check-row' }, [toggle, el(doc, 'span', {}, [s.prefMcpEnable])]),
-        el(doc, 'div', { className: 'zv-btn-row' }, [copy]),
-        status,
-      ]));
-    }
+    if (mcp) this.container.appendChild(this.buildMcpCard(doc, mcp, s));
 
     this.container.appendChild(this.buildFooter(doc, svc, s));
 
     this.updateProgressDom(svc.getIndexProgress());
     void this.refreshStatsAndStatus();
+  }
+
+  /** Turns the local MCP server on or off and copies its connection settings for a chosen agent client. */
+  private buildMcpCard(doc: Document, mcp: McpController, s: ReturnType<typeof getStrings>): HTMLElement {
+    const toggle = el(doc, 'input', { type: 'checkbox' }) as HTMLInputElement;
+    const client = el(doc, 'select', { 'aria-label': s.prefMcpClient },
+      Object.entries(MCP_CLIENT_NAMES).map(([value, name]) => el(doc, 'option', { value }, [name]))) as HTMLSelectElement;
+    const copy = el(doc, 'button', { type: 'button', className: 'zv-btn' }, [s.prefMcpCopy]) as HTMLButtonElement;
+    const status = el(doc, 'div', { className: 'zv-hint', role: 'status' });
+    const update = () => {
+      const state = mcp.getState();
+      toggle.checked = state.running;
+      client.disabled = copy.disabled = !state.running;
+      status.textContent = state.failed ? s.prefMcpStartError : state.running ? mcp.url : '';
+    };
+    toggle.addEventListener('change', async () => {
+      toggle.disabled = true;
+      client.disabled = copy.disabled = true;
+      await mcp.setEnabled(toggle.checked);
+      toggle.disabled = false;
+      update();
+    });
+    // A hint about the previous client's configuration no longer applies.
+    client.addEventListener('change', update);
+    copy.addEventListener('click', () => {
+      const chosen = client.value as McpClient;
+      try {
+        mcp.copyClientConfig(chosen);
+        status.textContent = s.prefMcpCopied[chosen];
+      } catch {
+        status.textContent = s.prefMcpCopyError;
+      }
+    });
+    update();
+    return el(doc, 'div', { className: 'zv-pref-card' }, [
+      el(doc, 'h2', { className: 'zv-pref-h2' }, [s.prefMcpTitle]),
+      el(doc, 'p', { className: 'zv-hint' }, [s.prefMcpHint]),
+      el(doc, 'label', { className: 'zv-check-row' }, [toggle, el(doc, 'span', {}, [s.prefMcpEnable])]),
+      el(doc, 'div', { className: 'zv-btn-row' }, [client, copy]),
+      status,
+    ]);
   }
 
   /** Version and project links, so users can find updates and report problems. */

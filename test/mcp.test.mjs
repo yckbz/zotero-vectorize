@@ -5,6 +5,7 @@ import { importTs } from './_helper.mjs';
 const { createMcpRequestHandler } = await importTs('src/zotero/mcp/tools.ts');
 const { McpController } = await importTs('src/zotero/mcp/controller.ts');
 const { startMcpListener } = await importTs('src/zotero/mcp/listener.ts');
+const { MCP_CLIENT_NAMES, mcpClientConfig } = await importTs('src/zotero/mcp/clients.ts');
 
 function fixture() {
   const paper = {
@@ -496,4 +497,30 @@ test('MCP is lazy by default and waits for the port to close before reopening', 
   assert.equal(mcp.getState().running, true);
   await mcp.dispose();
   assert.equal(mcp.getState().running, false);
+});
+
+test('Each agent client gets a configuration in its own format with the endpoint and token', () => {
+  const url = 'http://127.0.0.1:23124/mcp';
+  const token = 'a'.repeat(64);
+  const config = Object.fromEntries(Object.keys(MCP_CLIENT_NAMES).map((client) => [client, mcpClientConfig(client, url, token)]));
+  assert.deepEqual(Object.keys(config), ['codex', 'claude-code', 'claude-desktop', 'dsh']);
+  assert.equal(config.codex, `[mcp_servers.zotero_vectorize]\nurl = "${url}"\nhttp_headers = { Authorization = "Bearer ${token}" }\n`);
+  assert.equal(config['claude-code'],
+    `claude mcp add --transport http --scope user zotero-vectorize ${url} --header "Authorization: Bearer ${token}"\n`);
+  assert.deepEqual(JSON.parse(config['claude-desktop']), { mcpServers: { 'zotero-vectorize': {
+    command: 'npx',
+    args: ['-y', 'mcp-remote', url, '--header', 'Authorization:${AUTH_HEADER}'],
+    env: { AUTH_HEADER: `Bearer ${token}` },
+  } } });
+  assert.equal(config.dsh, [
+    '- id: mcp-zotero-vectorize',
+    "  name: '@deepseek-ai/dsh-mcp-client'",
+    '  config:',
+    '    serverName: zotero-vectorize',
+    '    transport: streamable-http',
+    `    url: ${url}`,
+    '    headers:',
+    `      Authorization: 'Bearer ${token}'`,
+    '',
+  ].join('\n'));
 });

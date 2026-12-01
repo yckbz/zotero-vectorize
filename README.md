@@ -62,7 +62,7 @@ Receivers switch to a new index after all its parts arrive and pass validation. 
 
 ## Use Zotero Vectorize from an agent
 
-In **Zotero Settings → Zotero Vectorize → Agent access (MCP)**, turn on **Enable local MCP**. Use **Copy Codex configuration** to add the server to your user-level `~/.codex/config.toml`, then restart Codex. The copied configuration contains the access token. Keep Zotero running while using the server.
+In **Zotero Settings → Zotero Vectorize → Agent access (MCP)**, turn on **Enable local MCP**. Choose your agent client (Codex, Claude Code, Claude Desktop or DeepSeek Harness) and click **Copy configuration**. The status line then says where the configuration goes. Claude Desktop connects through `mcp-remote`, which needs Node.js. The copied configuration contains the access token. Keep Zotero running while using the server.
 
 The endpoint at `http://127.0.0.1:23124/mcp` serves read-only requests from the same computer. Its server instructions ask the agent to search your library when you ask about a research topic, and to read a paper before explaining it. It provides three tools:
 

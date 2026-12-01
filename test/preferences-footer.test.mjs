@@ -15,6 +15,7 @@ function fakeDocument() {
       get textContent() {
         return this.children.map((child) => typeof child === 'string' ? child : child.textContent).join('');
       },
+      set textContent(text) { this.children = text ? [text] : []; },
     };
     return node;
   };
@@ -23,6 +24,16 @@ function fakeDocument() {
     createTextNode: (text) => text,
     getElementById: () => null,
   };
+}
+
+// The module registers its controller once when it is first imported.
+let preferences;
+async function loadPreferences() {
+  if (!preferences) {
+    await importTs('src/zotero/ui/preferences.ts');
+    preferences = globalThis.ZoteroVectorizePrefs;
+  }
+  return preferences;
 }
 
 function findAll(node, tag, found = []) {
@@ -51,9 +62,8 @@ test('Preferences footer shows the running version and opens project links in th
     delete globalThis.document;
     delete globalThis.window;
   });
-  await importTs('src/zotero/ui/preferences.ts');
+  const controller = await loadPreferences();
   const { getStrings } = await importTs('src/zotero/i18n.ts');
-  const controller = globalThis.ZoteroVectorizePrefs;
   const strings = getStrings({ uiLanguage: 'en-US' });
 
   const footer = controller.buildFooter(globalThis.document, { version: '1.0.3-beta.5' }, strings);
@@ -74,4 +84,53 @@ test('Preferences footer shows the running version and opens project links in th
 
   const unknown = controller.buildFooter(globalThis.document, { version: '' }, getStrings({ uiLanguage: 'zh-CN' }));
   assert.match(unknown.textContent, /^Zotero Vectorize · GitHub · 反馈问题/);
+});
+
+test('The MCP card copies the chosen client configuration and says where it goes', async (t) => {
+  globalThis.document = fakeDocument();
+  globalThis.window = {};
+  globalThis.Zotero = {};
+  t.after(() => {
+    delete globalThis.ZoteroVectorizePrefs;
+    delete globalThis.Zotero;
+    delete globalThis.document;
+    delete globalThis.window;
+  });
+  const controller = await loadPreferences();
+  const { getStrings } = await importTs('src/zotero/i18n.ts');
+  const strings = getStrings({ uiLanguage: 'en-US' });
+  const copied = [];
+  const state = { running: false, failed: false };
+  const mcp = {
+    url: 'http://127.0.0.1:23124/mcp',
+    getState: () => state,
+    setEnabled: async (enabled) => { state.running = enabled; },
+    copyClientConfig: (client) => {
+      if (client === 'claude-desktop') throw new Error('clipboard unavailable');
+      copied.push(client);
+    },
+  };
+
+  const card = controller.buildMcpCard(globalThis.document, mcp, strings);
+  const [toggle] = findAll(card, 'input');
+  const [client] = findAll(card, 'select');
+  const [copy] = findAll(card, 'button');
+  const status = card.children.at(-1);
+  assert.deepEqual(findAll(client, 'option').map((option) => [option.attributes.value, option.textContent]), [
+    ['codex', 'Codex'], ['claude-code', 'Claude Code'], ['claude-desktop', 'Claude Desktop'], ['dsh', 'DeepSeek Harness'],
+  ]);
+  assert.deepEqual([client.disabled, copy.disabled, status.textContent], [true, true, '']);
+
+  toggle.checked = true;
+  await toggle.listeners.change();
+  assert.deepEqual([client.disabled, copy.disabled, status.textContent], [false, false, mcp.url]);
+  client.value = 'dsh';
+  copy.listeners.click();
+  assert.deepEqual(copied, ['dsh']);
+  assert.equal(status.textContent, strings.prefMcpCopied.dsh);
+  client.listeners.change();
+  assert.equal(status.textContent, mcp.url);
+  client.value = 'claude-desktop';
+  copy.listeners.click();
+  assert.equal(status.textContent, strings.prefMcpCopyError);
 });

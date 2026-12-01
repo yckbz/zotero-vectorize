@@ -62,7 +62,7 @@
 
 ## 在 Agent 中使用 Zotero Vectorize
 
-在 **Zotero 设置 → Zotero Vectorize → Agent 接入（MCP）** 中启用本机 MCP。点击**复制 Codex 配置**，将内容添加到用户级的 `~/.codex/config.toml`，然后重启 Codex。复制的配置包含访问令牌。使用期间请保持 Zotero 运行。
+在 **Zotero 设置 → Zotero Vectorize → Agent 接入（MCP）** 中启用本机 MCP。选择所用的 Agent 客户端（Codex、Claude Code、Claude Desktop 或 DeepSeek Harness），点击**复制配置**，状态栏会提示配置该放在哪里。Claude Desktop 通过 `mcp-remote` 连接，需要已安装 Node.js。复制的配置包含访问令牌。使用期间请保持 Zotero 运行。
 
 `http://127.0.0.1:23124/mcp` 接收本机只读请求，并通过服务说明提示 Agent：你问到研究问题时先检索你的文库，讲解某篇文献前先读全文。它提供三个工具：
 

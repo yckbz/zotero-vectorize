@@ -1,5 +1,6 @@
 import { PREF_BRANCH } from '../config.ts';
 import type { VectorizeService } from '../service.ts';
+import { mcpClientConfig, type McpClient } from './clients.ts';
 import type { startMcpListener } from './listener.ts';
 
 const ENABLED_PREF = PREF_BRANCH + 'mcpEnabled';
@@ -42,11 +43,11 @@ export class McpController {
     return this.transition;
   }
 
-  copyCodexConfig(): void {
+  copyClientConfig(client: McpClient): void {
     if (!this.stopListening) return;
     const { classes, interfaces } = Components;
     const clipboard = classes['@mozilla.org/widget/clipboardhelper;1'].getService(interfaces.nsIClipboardHelper);
-    clipboard.copyString(`[mcp_servers.zotero_vectorize]\nurl = "${this.url}"\nhttp_headers = { Authorization = "Bearer ${this.token}" }\n`);
+    clipboard.copyString(mcpClientConfig(client, this.url, this.token));
   }
 
   async dispose(): Promise<void> {
