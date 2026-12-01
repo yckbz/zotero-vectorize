@@ -241,13 +241,17 @@ async function getFulltext(input: z.infer<typeof fulltextInput>, signal: AbortSi
   const total = extracted.totalPages;
   if (extracted.status === 'error' || total === undefined) throw new ToolError('Zotero could not read this PDF.');
   const current = await getAttachmentSignature(pdf);
+  if (!isPaperPdf(pdf, paper)) throw new ToolError('The PDF was moved or removed from this paper while it was read.');
   if (current.fileHash !== signature.fileHash || current.mtime !== signature.mtime) {
     throw new ToolError('The PDF changed while it was read. Try again.');
   }
-  if (extracted.status === 'no_text') throw new ToolError('This PDF has no text layer, for example a scan without OCR.');
   if (first > total) throw new ToolError(`start_page is after the last page (${total}).`);
 
   const end = Math.min(last, total);
+  // No text in the read pages says nothing about later pages, so only a read reaching the end covers the whole PDF.
+  if (extracted.status === 'no_text' && end === total) {
+    throw new ToolError('This PDF has no text layer, for example a scan without OCR.');
+  }
   header.push(`pages: ${first}-${end} of ${total}`);
   if (end < total) header.push(`next_start_page: ${end + 1}`);
   const pages = [];

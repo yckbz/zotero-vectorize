@@ -206,6 +206,10 @@ test('get_fulltext returns page-marked text, continues from a start page and rea
   assert.equal(reads[0].count, 64);
   assert.ok(reads.every((read) => read.isPriority === true));
 
+  // Pages without text are marked, and a blank opening range still points to the pages after it.
+  const cover = text(await api.call('get_fulltext', { item_key: paper.key, max_pages: 1 }));
+  assert.match(cover, /^pages: 1-1 of 4\nnext_start_page: 2\n\n--- Page 1 .*---\n\[No extractable text on this page\]$/m);
+
   const middle = text(await api.call('get_fulltext', { item_key: paper.key, start_page: 2, max_pages: 2 }));
   assert.match(middle, /^pages: 2-3 of 4\nnext_start_page: 4$/m);
   assert.doesNotMatch(middle, /Page 1 |Page 4 /);
@@ -245,7 +249,14 @@ test('get_fulltext explains why a paper cannot be read', async (t) => {
     return read(...args);
   };
   assert.match(await failure({}), /changed while it was read/);
+  pdf.attachmentHash = 'revision-1';
+  Zotero.PDFWorker.getFullText = async (...args) => {
+    pdf.parentItemID = 2;
+    return read(...args);
+  };
+  assert.match(await failure({}), /moved or removed from this paper/);
   Zotero.PDFWorker.getFullText = read;
+  pdf.parentItemID = 1;
 
   // A PDF moved to another item is no longer this paper's; the remaining PDF becomes the default.
   pdf.parentItemID = 2;
