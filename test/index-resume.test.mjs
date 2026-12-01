@@ -161,7 +161,12 @@ test('Indexing discovers the gateway batch limit and resumes PDF batches across 
   // A failed query embedding is an engine error, not an index mismatch that calls for a rebuild.
   rejectQueries = true;
   const outage = await service.search('pipeline outage query', { mode: 'fulltext' });
+  // A keyword-only search never embeds the query.
+  const keyword = await service.search('pipeline outage query', { mode: 'fulltext', keywordOnly: true });
   rejectQueries = false;
+  assert.equal(keyword.diagnostics.engineError, undefined);
+  assert.equal(keyword.diagnostics.vectorSearchUsed, false);
+  assert.ok(keyword.hits.length > 0);
   assert.equal(outage.diagnostics.mismatchWarning, undefined);
   assert.match(outage.diagnostics.engineError, /query refused by fixture/);
   assert.equal(outage.diagnostics.vectorSearchUsed, false);

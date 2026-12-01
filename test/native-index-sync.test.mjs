@@ -610,6 +610,8 @@ test('Zotero publishes a manifest and private-library indexes stay local while a
   assert.equal(hit.bestChunk.attachmentID, 102);
   assert.equal(hit.bestChunk.pageIndex, 1);
   assert.equal(result.diagnostics.vectorSearchUsed, true);
+  const keyword = await destination.search('diffusion', { mode: 'fulltext', filterItemIDs: new Set([101]), keywordOnly: true });
+  assert.deepEqual([keyword.hits[0].bestChunk.chunkId, keyword.diagnostics.vectorSearchUsed], [hit.bestChunk.chunkId, false]);
   assert.equal(subscriber.flags.pdfAvailable, false);
   await jumpToSearchHit(hit);
   assert.deepEqual(subscriber.events.opened, [{ id: 102, pageIndex: 1 }]);
