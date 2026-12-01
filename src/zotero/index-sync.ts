@@ -568,9 +568,8 @@ export class IndexSync {
           hybridSemanticWeight: config.hybridSemanticWeight, normalizeNotation: config.normalizeNotation,
           maxResults: config.maxResults,
         });
-        const layout = `1:${config.chunkSize}:${config.chunkOverlap}:${config.maxPdfPages}`;
         const pdfs = new Map<number, Awaited<ReturnType<VectorStore['getShareableAttachments']>>>();
-        for (const pdf of await store.getShareableAttachments(context.libraryID, layout)) {
+        for (const pdf of await store.getShareableAttachments(context.libraryID)) {
           const live = byId.get(pdf.attachmentID);
           if (!live?.isPDFAttachment() || live.deleted || live.key !== pdf.attachmentKey ||
               live.parentItemID !== pdf.parentItemID || !/^[a-f0-9]{32}$/.test(pdf.fileHash)) continue;

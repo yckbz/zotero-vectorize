@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { importTs } from './_helper.mjs';
 import { SqliteConnection } from './_sqlite.mjs';
 
@@ -2949,4 +2950,62 @@ test('v3-to-v4 migration still syncs container metadata before uploading carrier
   assert.equal(source.indexSync.getStatus().phase, 'ready');
   assert.equal(containerSyncedBeforeCarrierUpload, true);
   assert.equal(transport.manifest.version, 4);
+});
+
+test('PDF passages stay published until a changed chunk layout is re-indexed', async (t) => {
+  const { createDevice, transport } = await setup(t);
+  const publisher = await createDevice('publisher', 0, 'publish');
+  let source = await publisher.start();
+  await source.startIndexing();
+  await source.indexSync.syncNow();
+  const rows = (kind) => String(transport.bytes).trimEnd().split('\n').map(JSON.parse).filter((row) => row[0] === kind);
+  const passages = rows('chunk');
+  assert.equal(rows('pdf').length, 1);
+  assert.ok(passages.length > 0);
+  const uploads = transport.uploads;
+
+  // An index built by an earlier chunker version, published before the startup scan re-chunks it.
+  const dbPath = source.store.dbPath;
+  await publisher.shutdown(source);
+  const db = new DatabaseSync(dbPath);
+  db.exec("UPDATE attachment_state SET chunking_key = '1' || substr(chunking_key, instr(chunking_key, ':'))");
+  db.close();
+  source = await publisher.start();
+  await source.indexSync.syncNow();
+  assert.equal(source.indexSync.getStatus().phase, 'ready');
+  assert.equal(rows('pdf').length, 1);
+  assert.deepEqual(rows('chunk'), passages);
+  assert.equal(transport.uploads, uploads, 'Unchanged passages must not start a new generation');
+
+  // The scan re-chunks the PDF under the current layout and it remains published.
+  await source.startIndexing();
+  assert.match((await source.store.getAttachmentState(2)).chunkingKey, /^2:/);
+  await source.indexSync.syncNow();
+  assert.equal(rows('pdf').length, 1);
+  assert.deepEqual(rows('chunk'), passages);
+
+  // A chunk setting change publishes before any re-chunking and keeps the existing passages.
+  source.updateConfig({ chunkSize: 600 });
+  await source.indexSync.syncNow();
+  assert.equal(source.indexSync.getStatus().phase, 'ready');
+  assert.equal(transport.manifest.snapshot.chunkSize, 600);
+  assert.equal(rows('pdf').length, 1);
+  assert.deepEqual(rows('chunk'), passages);
+});
+
+test('PDF passages without a chunk layout key are never published', async (t) => {
+  const { createDevice, transport } = await setup(t);
+  const publisher = await createDevice('publisher', 0, 'publish');
+  let source = await publisher.start();
+  await source.startIndexing();
+  const dbPath = source.store.dbPath;
+  await publisher.shutdown(source);
+  const db = new DatabaseSync(dbPath);
+  db.exec("UPDATE attachment_state SET chunking_key = ''");
+  db.close();
+  source = await publisher.start();
+  await source.indexSync.syncNow();
+  const kinds = String(transport.bytes).trimEnd().split('\n').map(JSON.parse).map((row) => row[0]);
+  assert.ok(kinds.includes('item'));
+  assert.ok(!kinds.includes('pdf') && !kinds.includes('chunk'));
 });

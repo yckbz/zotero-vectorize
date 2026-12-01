@@ -3,6 +3,19 @@ import type { DocumentChunk, ExtractedItemMetadata, PdfPageText } from '../types
 export const DEFAULT_PDF_CHUNK_SIZE = 1024;
 export const DEFAULT_PDF_CHUNK_OVERLAP = 128;
 
+/**
+ * Version of the passage text this module produces. Bump it whenever the same PDF text would be chunked
+ * differently: attachments indexed under another version are re-chunked on the next scan. Until then their
+ * existing passages stay searchable and stay published to a shared index.
+ * 2: sentence splitting keeps decimals, DOIs and URLs intact; overlaps start at word boundaries.
+ */
+export const CHUNKER_VERSION = 2;
+
+/** Identifies how an attachment's passages were produced, stored with its index state. */
+export function chunkingKeyFor(config: { chunkSize: number; chunkOverlap: number; maxPdfPages: number }): string {
+  return `${CHUNKER_VERSION}:${config.chunkSize}:${config.chunkOverlap}:${config.maxPdfPages}`;
+}
+
 export interface ChunkingOptions {
   itemID: number;
   itemKey: string;
@@ -67,6 +80,12 @@ export function splitPdfPagesFromFulltext(rawText: string, firstPageIndex = 0): 
 }
 
 /**
+ * Latin terminators end a sentence only before a space, so decimals ("0.66"), DOIs, URLs, version numbers and
+ * ellipses stay intact. CJK terminators end one immediately. The capture keeps the separator (" " or "").
+ */
+const SENTENCE_BREAK = /((?<=[.!?;]) |(?<=[。！？；]) ?)/;
+
+/**
  * Split a long block into sentence-level or soft segments respecting both EN & CJK punctuation.
  */
 function splitParagraphToSegments(paragraph: string, maxSegmentLen: number): string[] {
@@ -75,12 +94,14 @@ function splitParagraphToSegments(paragraph: string, maxSegmentLen: number): str
   if (clean.length <= maxSegmentLen) return [clean];
 
   const segments: string[] = [];
-  // Split after English/CJK sentence terminators
-  const rawSentences = clean.split(/(?<=[.!?。！？；;])\s*/);
+  // Sentences alternate with the separator that followed them, so they are rejoined exactly as written.
+  const parts = clean.split(SENTENCE_BREAK);
   let buffer = '';
+  let pendingSep = '';
 
-  for (const sentence of rawSentences) {
-    const s = sentence.trim();
+  for (let i = 0; i < parts.length; i += 2) {
+    const s = parts[i].trim();
+    const sepAfter = parts[i + 1] ?? ' ';
     if (!s) continue;
     if (s.length > maxSegmentLen) {
       if (buffer) {
@@ -112,16 +133,25 @@ function splitParagraphToSegments(paragraph: string, maxSegmentLen: number): str
       continue;
     }
 
-    const sep = buffer ? ' ' : '';
+    const sep = buffer ? pendingSep : '';
     if (buffer.length + sep.length + s.length <= maxSegmentLen) {
       buffer += sep + s;
     } else {
       if (buffer) segments.push(buffer);
       buffer = s;
     }
+    pendingSep = sepAfter;
   }
   if (buffer) segments.push(buffer);
   return segments;
+}
+
+/** Han, kana, CJK punctuation and full-width forms: scripts that do not separate words with spaces. */
+const UNSPACED_CHAR = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u3000-\u303f\uff00-\uffef]/u;
+
+/** True for a character inside a space-delimited word, including its digits, dots, hyphens and slashes. */
+function isWordChar(ch: string | undefined): boolean {
+  return ch !== undefined && !/\s/.test(ch) && !UNSPACED_CHAR.test(ch);
 }
 
 function isNoiseChunk(text: string): boolean {
@@ -139,11 +169,14 @@ export function buildSnippet(text: string, maxChars = 280): string {
   if (clean.length <= maxChars) return clean;
   // Try to cut cleanly at space or CJK punctuation near maxChars
   let cut = maxChars;
+  // A period counts only when it ends a sentence, never a decimal point or a dot inside a DOI or URL.
+  let period = clean.lastIndexOf('.', maxChars);
+  while (period > 0 && clean[period + 1] !== ' ') period = clean.lastIndexOf('.', period - 1);
   const punct = Math.max(
     clean.lastIndexOf(' ', maxChars),
     clean.lastIndexOf('。', maxChars),
     clean.lastIndexOf('，', maxChars),
-    clean.lastIndexOf('.', maxChars)
+    period
   );
   if (punct > Math.floor(maxChars * 0.65)) {
     cut = punct + (clean[punct] === ' ' ? 0 : 1);
@@ -215,9 +248,13 @@ export function chunkDocumentPages(pages: PdfPageText[], options: ChunkingOption
           let start = Math.max(0, previous.length - chunkOverlap);
           const firstCode = previous.charCodeAt(start);
           if (firstCode >= 0xdc00 && firstCode <= 0xdfff) start++;
-          if (start > 0 && /[a-z0-9]/i.test(previous[start - 1]) && /[a-z0-9]/i.test(previous[start])) {
-            const boundary = previous.indexOf(' ', start);
-            if (boundary !== -1) start = boundary + 1;
+          // Start the overlap after the word it would cut, so it never opens with a fragment such as ".86" or
+          // "ödinger". The word ends at a space or at text written without spaces (CJK), which is cut where it
+          // falls; this keeps the overlap when a Latin token sits inside Chinese text.
+          if (start > 0 && isWordChar(previous[start - 1]) && isWordChar(previous[start])) {
+            let end = start;
+            while (end < previous.length && isWordChar(previous[end])) end++;
+            if (end < previous.length) start = end;
           }
           overlapPrefix = previous.slice(start).trimStart();
         }

@@ -8,7 +8,7 @@ import type {
 import type { ExtractedItemMetadata } from '../types/vectorize.ts';
 import type { ZoteroItem } from '../types/zotero.d.ts';
 import type { EmbeddingProvider } from '../engines/provider.ts';
-import { chunkDocumentPages } from '../core/chunker.ts';
+import { chunkDocumentPages, chunkingKeyFor } from '../core/chunker.ts';
 import { buildModelFingerprint } from '../core/hash.ts';
 import { isFiniteVector } from '../core/math.ts';
 import { VectorSearchIndex } from '../core/search-engine.ts';
@@ -694,7 +694,7 @@ export class BackgroundIndexer {
       throw error;
     }
     const previous = await store.getAttachmentState(att.id);
-    const chunkingKey = `1:${cfg.chunkSize}:${cfg.chunkOverlap}:${cfg.maxPdfPages}`;
+    const chunkingKey = chunkingKeyFor(cfg);
     const sameSource = previous !== null && previous.parentItemID === item.id && previous.attachmentKey === att.key &&
       previous.fileHash === sig.fileHash && previous.mtime === sig.mtime;
     const sameLayout = !force && sameSource && previous.chunkingKey === chunkingKey;

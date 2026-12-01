@@ -782,14 +782,20 @@ export class VectorStore {
     return [...ids];
   }
 
-  async getShareableAttachments(libraryID: number, chunkingKey: string): Promise<Array<{
+  /**
+   * PDFs whose passages can be published. Passages from an earlier chunk layout (an older chunker version or
+   * other chunk settings) stay published until a scan re-chunks them, so a plugin update or a settings change
+   * never drops a PDF from the shared index before it is re-indexed. Rows without a layout key predate layout
+   * tracking and are never published. Passages beyond the current page limit are filtered when they are read.
+   */
+  async getShareableAttachments(libraryID: number): Promise<Array<{
     attachmentID: number; attachmentKey: string; parentItemID: number; fileHash: string;
   }>> {
     const conn = await this.ensureConn();
     const rows = await conn.queryAsync(`SELECT a.attachment_id, a.attachment_key, a.parent_item_id, a.file_hash
       FROM attachment_state a JOIN item_vectors i ON i.item_id = a.parent_item_id
-      WHERE i.library_id = ? AND a.chunking_key = ? AND a.status = 'indexed' AND a.chunk_count > 0`,
-    [libraryID, chunkingKey]);
+      WHERE i.library_id = ? AND a.chunking_key <> '' AND a.status = 'indexed' AND a.chunk_count > 0`,
+    [libraryID]);
     return rows.map((row) => ({ attachmentID: Number(row.attachment_id), attachmentKey: String(row.attachment_key),
       parentItemID: Number(row.parent_item_id), fileHash: String(row.file_hash) }));
   }
