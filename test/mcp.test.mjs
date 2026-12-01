@@ -70,10 +70,12 @@ function fixture() {
         diagnostics: { mode: options.mode, vectorSearchUsed: !options.keywordOnly, lexicalFallbackUsed: false },
       };
     },
-    findSimilarItems: (itemID, topK, filterItemIDs) => [metadataOnly, groupPaper]
-      .filter((item) => item.id !== itemID && filterItemIDs.has(item.id))
-      .slice(0, topK)
-      .map((item) => ({ item: { itemID: item.id, itemKey: item.key }, score: 0.8 })),
+    findIndexedSimilarItems: async (itemID, topK, filterItemIDs) => service.searchIndex.getItemById(itemID)
+      ? [metadataOnly, groupPaper]
+        .filter((item) => item.id !== itemID && filterItemIDs.has(item.id))
+        .slice(0, topK)
+        .map((item) => ({ item: { itemID: item.id, itemKey: item.key }, score: 0.8 }))
+      : null,
     searchIndex: {
       getItemById: (id) => [1, 2].includes(id),
       getItemChunks: (id) => id === 1 ? [chunk] : [],
@@ -255,8 +257,15 @@ test('get_fulltext explains why a paper cannot be read', async (t) => {
     return read(...args);
   };
   assert.match(await failure({}), /moved or removed from this paper/);
-  Zotero.PDFWorker.getFullText = read;
   pdf.parentItemID = 1;
+  const locate = pdf.getFilePathAsync;
+  Zotero.PDFWorker.getFullText = async (...args) => {
+    pdf.getFilePathAsync = async () => false;
+    return read(...args);
+  };
+  assert.match(await failure({}), /not on this computer/);
+  pdf.getFilePathAsync = locate;
+  Zotero.PDFWorker.getFullText = read;
 
   // A PDF moved to another item is no longer this paper's; the remaining PDF becomes the default.
   pdf.parentItemID = 2;

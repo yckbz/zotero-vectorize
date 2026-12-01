@@ -9,6 +9,7 @@ import type { VectorizeService } from '../service.ts';
 const DEFAULT_PAPERS = 8;
 const PASSAGES_PER_PAPER = 2;
 const MAX_FULLTEXT_PAGES = 64;
+const MISSING_FILE = 'The PDF file is not on this computer. Opening it in Zotero may download it.';
 
 const INSTRUCTIONS = `Zotero Vectorize gives read-only access to the user's Zotero library (My Library) on this computer.
 - When the user asks a research question or about a topic their papers may cover, search their library with search_papers before answering from general knowledge, and say which of their papers support the answer.
@@ -223,7 +224,7 @@ async function getFulltext(input: z.infer<typeof fulltextInput>, signal: AbortSi
   const pdf = input.attachment_key ? pdfs.find((item) => item.key === input.attachment_key) : pdfs[0];
   if (!pdf) throw new ToolError(input.attachment_key ? 'This paper has no PDF with this attachment_key.' : 'This paper has no PDF.');
   const signature = await getAttachmentSignature(pdf);
-  if (!signature.filePath) throw new ToolError('The PDF file is not on this computer. Opening it in Zotero may download it.');
+  if (!signature.filePath) throw new ToolError(MISSING_FILE);
 
   const header = [`title: ${extractItemMetadata(paper).title}`, `item_key: ${paper.key}`, `attachment_key: ${pdf.key}`];
   const others = pdfs.filter((item) => item !== pdf);
@@ -242,6 +243,7 @@ async function getFulltext(input: z.infer<typeof fulltextInput>, signal: AbortSi
   if (extracted.status === 'error' || total === undefined) throw new ToolError('Zotero could not read this PDF.');
   const current = await getAttachmentSignature(pdf);
   if (!isPaperPdf(pdf, paper)) throw new ToolError('The PDF was moved or removed from this paper while it was read.');
+  if (!current.filePath) throw new ToolError(MISSING_FILE);
   if (current.fileHash !== signature.fileHash || current.mtime !== signature.mtime) {
     throw new ToolError('The PDF changed while it was read. Try again.');
   }
@@ -265,12 +267,10 @@ async function getFulltext(input: z.infer<typeof fulltextInput>, signal: AbortSi
 async function findRelatedPapers(service: VectorizeService, input: z.infer<typeof relatedInput>, signal: AbortSignal) {
   const libraryID = Zotero.Libraries.userLibraryID;
   const source = await getPaper(libraryID, input.item_key);
-  if (!service.indexSync?.active?.index.getItemById(source.id) && !service.searchIndex.getItemById(source.id)) {
-    throw new ToolError('This paper is not in the search index yet.');
-  }
-  const libraryPapers = await getLibraryPapers(libraryID);
+  const similar = await service.findIndexedSimilarItems(source.id, input.limit ?? DEFAULT_PAPERS, await getLibraryPapers(libraryID));
+  if (!similar) throw new ToolError('This paper is not in the search index yet.');
   const papers = [];
-  for (const { item } of service.findSimilarItems(source.id, input.limit ?? DEFAULT_PAPERS, libraryPapers)) {
+  for (const { item } of similar) {
     signal.throwIfAborted();
     const paper = await Zotero.Items.getByLibraryAndKeyAsync(libraryID, item.itemKey);
     if (!isPaper(paper, libraryID) || paper.id !== item.itemID) continue;

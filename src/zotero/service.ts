@@ -683,6 +683,14 @@ export class VectorizeService {
     return this.searchIndex.findSimilarItems(itemID, { topK, filterItemIDs, normalizeNotation: this.config.normalizeNotation });
   }
 
+  /** Similar items once the index is loaded and readable, or null when the item is not indexed. */
+  async findIndexedSimilarItems(itemID: number, topK: number, filterItemIDs?: Set<number>) {
+    await this.init();
+    await this.indexReadBarrier;
+    if (!this.indexSync.active?.index.getItemById(itemID) && !this.searchIndex.getItemById(itemID)) return null;
+    return this.findSimilarItems(itemID, topK, filterItemIDs);
+  }
+
   getIndexProgress(): IndexProgress {
     return this.indexer.getProgress();
   }
