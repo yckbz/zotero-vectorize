@@ -743,15 +743,19 @@ test('Cancelling, clearing, or shutting down during an in-flight PDF read return
   });
 
   // 1. clearIndex() during an in-flight stuck PDF finishes promptly instead of waiting for readTimeoutMs.
+  // The read limit is far above the bound below, so waiting for it fails the test while a slow runner (Windows CI
+  // took 307 ms) still passes.
+  const readTimeoutMs = 10_000;
+  const promptMs = 2_000;
   let service = await fixture.open();
-  service.indexer.readTimeoutMs = 600;
+  service.indexer.readTimeoutMs = readTimeoutMs;
   const scan1 = service.startIndexing();
   await waitFor(() => fixture.requested.get(20) === 1, 'PDF 20 read did not start');
   const clearStart = Date.now();
   await service.clearIndex();
   const clearElapsed = Date.now() - clearStart;
   await scan1;
-  assert.ok(clearElapsed < 250, `clearIndex() blocked for ${clearElapsed}ms instead of aborting promptly`);
+  assert.ok(clearElapsed < promptMs, `clearIndex() blocked for ${clearElapsed}ms instead of aborting promptly`);
   assert.equal(await service.store.getReadTimeout(20), null);
   assert.equal(service.indexer.stalledRead, null);
   assert.equal(fixture.errors.length, 0);
@@ -766,7 +770,7 @@ test('Cancelling, clearing, or shutting down during an in-flight PDF read return
   hold = new Promise((resolve) => { release = resolve; });
   calls = 0;
   service = await fixture.restart();
-  service.indexer.readTimeoutMs = 600;
+  service.indexer.readTimeoutMs = readTimeoutMs;
   const dbPath = service.store.getDbPath();
   const scan2 = service.startIndexing();
   await waitFor(() => fixture.requested.get(20) === 2, 'second PDF 20 read did not start');
@@ -774,7 +778,7 @@ test('Cancelling, clearing, or shutting down during an in-flight PDF read return
   await service.shutdown();
   const shutdownElapsed = Date.now() - shutdownStart;
   await scan2;
-  assert.ok(shutdownElapsed < 250, `shutdown() blocked for ${shutdownElapsed}ms instead of aborting promptly`);
+  assert.ok(shutdownElapsed < promptMs, `shutdown() blocked for ${shutdownElapsed}ms instead of aborting promptly`);
   assert.equal(fixture.errors.length, 0);
   release();
 
