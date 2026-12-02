@@ -1,5 +1,10 @@
 # Zotero Vectorize
 
+[![Zotero Plugins grade](https://zoteroplugins.org/badge/zotero-vectorize.svg)](https://zoteroplugins.org/p/zotero-vectorize)
+[![Release](https://img.shields.io/github/v/release/yckbz/zotero-vectorize)](https://github.com/yckbz/zotero-vectorize/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/yckbz/zotero-vectorize/total)](https://github.com/yckbz/zotero-vectorize/releases)
+![Zotero 7+](https://img.shields.io/badge/Zotero-7%2B-CC2936)
+
 [简体中文](README.zh-CN.md)
 
 Search your Zotero library by meaning, find the relevant passage in a PDF, and open the matching page in Zotero’s reader. Zotero Vectorize is a desktop plugin designed for local use. It can retrieve English papers from Chinese queries and Chinese papers from English queries.

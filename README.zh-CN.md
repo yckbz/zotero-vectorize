@@ -1,5 +1,10 @@
 # Zotero Vectorize
 
+[![Zotero Plugins grade](https://zoteroplugins.org/badge/zotero-vectorize.svg)](https://zoteroplugins.org/p/zotero-vectorize)
+[![Release](https://img.shields.io/github/v/release/yckbz/zotero-vectorize)](https://github.com/yckbz/zotero-vectorize/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/yckbz/zotero-vectorize/total)](https://github.com/yckbz/zotero-vectorize/releases)
+![Zotero 7+](https://img.shields.io/badge/Zotero-7%2B-CC2936)
+
 [English](README.md)
 
 在 Zotero 中按语义搜索文献，找到 PDF 中的相关段落，再直接打开对应页面。Zotero Vectorize 是一款以本地运行为主的桌面插件，支持中文查英文文献、英文查中文文献。
