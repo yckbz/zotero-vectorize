@@ -1,6 +1,7 @@
 import type { PluginConfig } from '../types/vectorize.ts';
 import { resolveUiLocale } from './config.ts';
 import type { SyncPhase } from './index-sync.ts';
+import type { McpClient } from './mcp/clients.ts';
 
 export type LocaleStrings = {
   brandTitle: string;
@@ -104,8 +105,10 @@ export type LocaleStrings = {
   prefMcpTitle: string;
   prefMcpHint: string;
   prefMcpEnable: string;
+  prefMcpClient: string;
   prefMcpCopy: string;
-  prefMcpCopied: string;
+  /** Where each client takes the copied configuration. */
+  prefMcpCopied: Record<McpClient, string>;
   prefMcpStartError: string;
   prefMcpCopyError: string;
   prefFooterRepo: string;
@@ -263,12 +266,18 @@ const ZH_CN: LocaleStrings = {
   prefIndexingSectionTitle: '文档切片与自动后台索引',
   prefUiSectionTitle: '检索交互与外观',
   prefMcpTitle: 'Agent 接入（MCP）',
-  prefMcpHint: '允许同一台电脑上的 Agent 只读检索「我的文库」和读取 PDF 指定页。连接时请保持 Zotero 运行。',
+  prefMcpHint: '允许同一台电脑上的 Agent 只读检索「我的文库」、读取 PDF 全文和查找相关文献。连接时请保持 Zotero 运行。',
   prefMcpEnable: '启用本机 MCP',
-  prefMcpCopy: '复制 Codex 配置',
-  prefMcpCopied: '已复制 Codex 配置。',
+  prefMcpClient: 'Agent 客户端',
+  prefMcpCopy: '复制配置',
+  prefMcpCopied: {
+    codex: '已复制。添加到 ~/.codex/config.toml，然后重启 Codex。',
+    'claude-code': '已复制命令。在终端运行一次，所有项目都能使用。',
+    'claude-desktop': '已复制。合并到 claude_desktop_config.json 的 mcpServers 中（Settings → Developer → Edit Config），然后重启 Claude。需要已安装 Node.js。',
+    dsh: '已复制。添加到当前 DeepSeek Harness 配置档的插件列表中。',
+  },
   prefMcpStartError: '无法启动 MCP。请检查 Zotero 版本和本机端口占用。',
-  prefMcpCopyError: '无法复制 Codex 配置。',
+  prefMcpCopyError: '无法复制配置。',
   prefFooterRepo: 'GitHub',
   prefFooterIssue: '反馈问题',
   prefFooterHint: '遇到问题或有建议，欢迎在 GitHub 提交 Issue，请附上插件版本、Zotero 版本和上方显示的错误信息。',
@@ -436,12 +445,18 @@ const EN_US: LocaleStrings = {
   prefIndexingSectionTitle: 'Chunking & Silent Background Indexing',
   prefUiSectionTitle: 'Search UX & Appearance',
   prefMcpTitle: 'Agent access (MCP)',
-  prefMcpHint: 'Allow an agent on this computer to search My Library and read selected PDF pages. Keep Zotero running while connected.',
+  prefMcpHint: 'Allow an agent on this computer to search My Library, read PDF full text and find related papers. Keep Zotero running while connected.',
   prefMcpEnable: 'Enable local MCP',
-  prefMcpCopy: 'Copy Codex configuration',
-  prefMcpCopied: 'Codex configuration copied.',
+  prefMcpClient: 'Agent client',
+  prefMcpCopy: 'Copy configuration',
+  prefMcpCopied: {
+    codex: 'Copied. Add it to ~/.codex/config.toml, then restart Codex.',
+    'claude-code': 'Command copied. Run it once in a terminal to use the server in every project.',
+    'claude-desktop': 'Copied. Merge it into mcpServers in claude_desktop_config.json (Settings → Developer → Edit Config), then restart Claude. Requires Node.js.',
+    dsh: 'Copied. Add it to the plugin list of your active DeepSeek Harness profile.',
+  },
   prefMcpStartError: 'MCP could not start. Check the Zotero version and whether the local port is in use.',
-  prefMcpCopyError: 'Could not copy the Codex configuration.',
+  prefMcpCopyError: 'Could not copy the configuration.',
   prefFooterRepo: 'GitHub',
   prefFooterIssue: 'Report an issue',
   prefFooterHint: 'Found a bug or have an idea? Open a GitHub issue and include the plugin version, Zotero version, and any error shown above.',

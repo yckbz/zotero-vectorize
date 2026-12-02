@@ -34,6 +34,8 @@ interface SearchOptions {
   mode?: SearchMode;
   filterItemIDs?: Set<number> | null;
   topK?: number;
+  /** Ranks by the query words alone, without embedding the query. */
+  keywordOnly?: boolean;
   signal?: AbortSignal;
 }
 
@@ -619,7 +621,8 @@ export class VectorizeService {
           topK: options?.topK ?? config.maxResults, filterItemIDs: sharedIDs };
         let remote: SearchResponse | undefined;
         try {
-          if (shared.manifest.engine !== 'ollama' || !clean || config.hybridSemanticWeight === 0 || !shared.index.hasVectors(mode) ||
+          if (shared.manifest.engine !== 'ollama' || !clean || options?.keywordOnly || config.hybridSemanticWeight === 0 ||
+              !shared.index.hasVectors(mode) ||
               (await shared.provider.getModelRevision?.(true)) === shared.manifest.revision) {
             remote = await this.searchIndexWithConfig(clean, sharedOptions, shared.index, config, shared.provider);
           }
@@ -652,7 +655,8 @@ export class VectorizeService {
     query: string, options: SearchOptions | undefined, index: VectorSearchIndex, config: PluginConfig, provider?: EmbeddingProvider
   ): Promise<SearchResponse> {
     const mode = options?.mode ?? config.defaultSearchMode;
-    const { vec, fp, engineLabel, errorNote } = query && config.hybridSemanticWeight > 0 && index.hasVectors(mode)
+    const alpha = options?.keywordOnly ? 0 : config.hybridSemanticWeight;
+    const { vec, fp, engineLabel, errorNote } = query && alpha > 0 && index.hasVectors(mode)
       ? await this.embedQueryCached(query, config, options?.signal, provider)
       : { vec: null, fp: '', engineLabel: 'Lexical', errorNote: undefined };
     const response = await index.searchAsync({
@@ -662,7 +666,7 @@ export class VectorizeService {
       engineLabel,
       mode,
       topK: options?.topK ?? config.maxResults,
-      hybridAlpha: config.hybridSemanticWeight,
+      hybridAlpha: alpha,
       normalizeNotation: config.normalizeNotation,
       filterItemIDs: options?.filterItemIDs,
     }, options?.signal);
@@ -670,13 +674,21 @@ export class VectorizeService {
     return response;
   }
 
-  findSimilarItems(itemID: number, topK = 5) {
+  findSimilarItems(itemID: number, topK = 5, filterItemIDs?: Set<number>) {
     const shared = this.indexSync.active;
     const sharedItem = shared?.index.getItemById(itemID);
     if (shared && sharedItem && (sharedItem.vector || !this.searchIndex.getItemById(itemID)?.vector)) {
-      return shared.index.findSimilarItems(itemID, { topK, normalizeNotation: shared.manifest.normalizeNotation });
+      return shared.index.findSimilarItems(itemID, { topK, filterItemIDs, normalizeNotation: shared.manifest.normalizeNotation });
     }
-    return this.searchIndex.findSimilarItems(itemID, { topK, normalizeNotation: this.config.normalizeNotation });
+    return this.searchIndex.findSimilarItems(itemID, { topK, filterItemIDs, normalizeNotation: this.config.normalizeNotation });
+  }
+
+  /** Similar items once the index is loaded and readable, or null when the item is not indexed. */
+  async findIndexedSimilarItems(itemID: number, topK: number, filterItemIDs?: Set<number>) {
+    await this.init();
+    await this.indexReadBarrier;
+    if (!this.indexSync.active?.index.getItemById(itemID) && !this.searchIndex.getItemById(itemID)) return null;
+    return this.findSimilarItems(itemID, topK, filterItemIDs);
   }
 
   getIndexProgress(): IndexProgress {

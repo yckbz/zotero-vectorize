@@ -143,6 +143,8 @@ export interface ZoteroItem {
   getCreators(): Array<{ firstName?: string; lastName?: string; name?: string; creatorTypeID?: number }>;
   getTags(): Array<{ tag: string; type?: number }>;
   getAttachments(includeTrashed?: boolean): number[];
+  /** File attachments, best first, in the order Zotero uses to choose which one to open. */
+  getBestAttachments(): Promise<ZoteroItem[]>;
   getCollections(): number[];
   attachmentFilename?: string;
   getFilePathAsync(): Promise<string | false>;

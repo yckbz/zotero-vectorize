@@ -161,7 +161,12 @@ test('Indexing discovers the gateway batch limit and resumes PDF batches across 
   // A failed query embedding is an engine error, not an index mismatch that calls for a rebuild.
   rejectQueries = true;
   const outage = await service.search('pipeline outage query', { mode: 'fulltext' });
+  // A keyword-only search never embeds the query.
+  const keyword = await service.search('pipeline outage query', { mode: 'fulltext', keywordOnly: true });
   rejectQueries = false;
+  assert.equal(keyword.diagnostics.engineError, undefined);
+  assert.equal(keyword.diagnostics.vectorSearchUsed, false);
+  assert.ok(keyword.hits.length > 0);
   assert.equal(outage.diagnostics.mismatchWarning, undefined);
   assert.match(outage.diagnostics.engineError, /query refused by fixture/);
   assert.equal(outage.diagnostics.vectorSearchUsed, false);
@@ -170,7 +175,12 @@ test('Indexing discovers the gateway batch limit and resumes PDF batches across 
   await service.shutdown();
   rejectSecondBatch = false;
   requests.length = 0;
-  await open();
+  // A similar-paper lookup made before the index loads waits for it instead of reporting the paper as unindexed.
+  service = new VectorizeService({ rootURI: 'file:///test/', dataDir });
+  const related = service.findIndexedSimilarItems(10, 5);
+  assert.equal(service.searchIndex.getItemById(10), undefined);
+  assert.deepEqual(await related, []);
+  assert.equal(await service.findIndexedSimilarItems(999, 5), null);
   assert.equal(service.searchIndex.getAllChunks().filter((chunk) => chunk.vector).length, 20);
   await service.startIndexing();
   assert.deepEqual(probes, [24, 20, 24, 20]);

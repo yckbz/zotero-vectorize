@@ -62,9 +62,13 @@ Receivers switch to a new index after all its parts arrive and pass validation. 
 
 ## Use Zotero Vectorize from an agent
 
-In **Zotero Settings → Zotero Vectorize → Agent access (MCP)**, turn on **Enable local MCP**. Use **Copy Codex configuration** to add the server to your user-level `~/.codex/config.toml`, then restart Codex. The copied configuration contains the access token. Keep Zotero running while using the server.
+In **Zotero Settings → Zotero Vectorize → Agent access (MCP)**, turn on **Enable local MCP**. Choose your agent client (Codex, Claude Code, Claude Desktop or DeepSeek Harness) and click **Copy configuration**. The status line then says where the configuration goes. Claude Desktop connects through `mcp-remote`, which needs Node.js. The copied configuration contains the access token. Keep Zotero running while using the server.
 
-The endpoint at `http://127.0.0.1:23124/mcp` serves read-only requests from the same computer. `search_papers` searches the existing **My Library** index and returns metadata, candidate passages and PDF page links. It can restrict the search to a collection by its exact path. Items without PDFs still appear in hybrid and metadata searches. `read_pdf_pages` reads up to three consecutive pages directly from a specified attachment, including pages beyond the configured search indexing limit. Missing files and pages with no extractable text have explicit statuses.
+The endpoint at `http://127.0.0.1:23124/mcp` serves read-only requests from the same computer. Its server instructions ask the agent to search your library when you ask about a research topic, and to read a paper before explaining it. It provides three tools:
+
+- `search_papers` searches the existing **My Library** index. It returns the best-matching papers with their metadata, abstracts and up to two relevant passages with PDF page links. Items without PDFs are included. `matched_in` lists the fields (title, authors, abstract, full-text passages) that contain at least half of the query words, so a paper found by its title can be told apart from papers that only cite it. `author`, `year_from` and `year_to` narrow the search. `match: "keyword"` ranks by the query words only, for exact terms, formulas, names or identifiers.
+- `get_fulltext` returns a paper's PDF text page by page, at most 64 pages per call, including pages beyond the search indexing limit. `start_page` continues a longer document. It can return the local PDF path instead.
+- `find_related_papers` returns papers in **My Library** that are similar to a given paper.
 
 The agent receives the returned metadata and text. Search queries use the embedding provider configured in the plugin.
 

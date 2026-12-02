@@ -5,18 +5,22 @@ import { importTs } from './_helper.mjs';
 const { createMcpRequestHandler } = await importTs('src/zotero/mcp/tools.ts');
 const { McpController } = await importTs('src/zotero/mcp/controller.ts');
 const { startMcpListener } = await importTs('src/zotero/mcp/listener.ts');
+const { MCP_CLIENT_NAMES, mcpClientConfig } = await importTs('src/zotero/mcp/clients.ts');
 
 function fixture() {
   const paper = {
     id: 1, key: 'PAPER234', libraryID: 1, deleted: false,
     isRegularItem: () => true,
-    getField: (name) => ({ title: 'Hydrogen transport', DOI: '10.1000/test' })[name] ?? '',
-    getAttachments: () => [10],
+    getField: (name) => ({ title: 'Hydrogen transport', DOI: '10.1000/test', date: '2023-05-01' })[name] ?? '',
+    getCreators: () => [{ firstName: 'Wei', lastName: 'Tu' }],
+    getAttachments: () => [10, 11],
   };
   const metadataOnly = {
     ...paper, id: 2, key: 'NOPDF234',
     getField: () => 'Article without a PDF',
+    getCreators: () => [{ name: 'Gong Group' }],
     getAttachments: () => [],
+    getBestAttachments: async () => [],
   };
   const unindexed = { ...metadataOnly, id: 3, key: 'UNIDX234' };
   const groupPaper = { ...paper, id: 4, libraryID: 6 };
@@ -27,6 +31,8 @@ function fixture() {
     getFilePathAsync: async () => '/pdf',
     attachmentHash: 'revision-1', attachmentModificationTime: 100,
   };
+  const supplement = { ...pdf, id: 11, key: 'SUPPLEM2', getDisplayTitle: () => 'Supplement' };
+  paper.getBestAttachments = async () => [pdf, supplement];
   const chunk = {
     chunkId: 'ATTACH23#0', attachmentID: 10, attachmentKey: pdf.key,
     pageIndex: 1, text: 'Hydrogen bonds enable proton transport in the interfacial water layer.',
@@ -34,48 +40,56 @@ function fixture() {
   const hit = (item, bestChunk) => ({
     itemID: item.id, itemKey: item.key, libraryID: item.libraryID, bestChunk, extraHits: [],
   });
-  const items = [paper, metadataOnly, unindexed, groupPaper, pdf];
+  const items = [paper, metadataOnly, unindexed, groupPaper, pdf, supplement];
   const source = { parentItemID: 1, attachmentKey: pdf.key, fileHash: 'revision-1', mtime: 100, status: 'indexed' };
-  const nested = { name: 'Child', getChildCollections: () => [], getChildItems: () => [1, 2] };
-  const root = { name: 'Parent', getChildCollections: () => [nested], getChildItems: () => [] };
   const prefix = ['', chunk.text, '', 'Evidence on an unindexed appendix page.'];
+  const reads = [];
   globalThis.IOUtils = {
     exists: async () => true,
     stat: async () => ({ type: 'regular', lastModified: 100 }),
   };
   globalThis.Zotero = {
     Libraries: { userLibraryID: 1 },
-    Collections: { getByLibrary: () => [root] },
     Items: {
       getAll: async () => items.filter((item) => item.libraryID === 1),
       getAsync: async (ids) => ids.map((id) => items.find((item) => item.id === id)),
       getByLibraryAndKeyAsync: async (lib, key) => items.find((item) => item.key === key && item.libraryID === lib) ?? false,
     },
     PDFWorker: {
-      getFullText: async (_id, count) => {
+      getFullText: async (id, count, isPriority) => {
+        reads.push({ id, count, isPriority });
         const pages = prefix.slice(0, count);
         return { text: pages.join('\f').trim(), extractedPages: pages.length, totalPages: prefix.length };
       },
     },
   };
+  const searches = [];
   const service = {
-    search: async (_query, { mode, filterItemIDs }) => {
+    search: async (_query, options) => {
+      searches.push(options);
       const hits = [hit(paper, chunk), hit(metadataOnly), hit(groupPaper, chunk)];
       return {
-        hits: hits.filter((entry) => filterItemIDs.has(entry.itemID)),
-        diagnostics: { mode, vectorSearchUsed: true, lexicalFallbackUsed: false },
+        hits: hits.filter((entry) => options.filterItemIDs.has(entry.itemID)),
+        diagnostics: { mode: options.mode, vectorSearchUsed: !options.keywordOnly, lexicalFallbackUsed: false },
       };
     },
+    findIndexedSimilarItems: async (itemID, topK, filterItemIDs) => service.searchIndex.getItemById(itemID)
+      ? [metadataOnly, groupPaper]
+        .filter((item) => item.id !== itemID && filterItemIDs.has(item.id))
+        .slice(0, topK)
+        .map((item) => ({ item: { itemID: item.id, itemKey: item.key }, score: 0.8 }))
+      : null,
     searchIndex: {
       getItemById: (id) => [1, 2].includes(id),
       getItemChunks: (id) => id === 1 ? [chunk] : [],
     },
     store: { getAttachmentState: async () => source },
     getIndexProgress: () => ({ phase: 'incomplete' }),
-    getConfig: () => ({ maxPdfPages: 2 }),
   };
-  return { service, paper, pdf, prefix, source };
+  return { service, paper, pdf, chunk, prefix, reads, searches };
 }
+
+const text = (result) => result.content[0].text;
 
 function client(handler) {
   let id = 0;
@@ -110,8 +124,8 @@ function client(handler) {
   return { rpc, call: (name, args, modern, signal) => rpc('tools/call', { name, arguments: args }, modern, signal) };
 }
 
-test('MCP discovers both read-only tools and returns scoped evidence plus metadata-only papers', async (t) => {
-  const { service, source } = fixture();
+test('MCP lists three read-only tools with usage instructions and returns papers with current passages', async (t) => {
+  const { service, searches } = fixture();
   const handler = createMcpRequestHandler(service, '1.0.2', 32_768);
   t.after(() => handler.close());
   const api = client(handler);
@@ -120,67 +134,193 @@ test('MCP discovers both read-only tools and returns scoped evidence plus metada
     protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'test', version: '1.0' },
   });
   assert.equal(initial.serverInfo.name, 'zotero-vectorize');
+  assert.match(initial.instructions, /search_papers.*get_fulltext/s);
   for (const modern of [false, true]) {
     const { tools } = await api.rpc('tools/list', {}, modern);
-    assert.deepEqual(tools.map((tool) => tool.name).sort(), ['read_pdf_pages', 'search_papers']);
+    assert.deepEqual(tools.map((tool) => tool.name).sort(), ['find_related_papers', 'get_fulltext', 'search_papers']);
     assert.ok(tools.every((tool) => tool.annotations.readOnlyHint));
   }
 
-  const { structuredContent: whole } = await api.call('search_papers', { query: '界面水' }, true);
-  assert.deepEqual(whole.papers.map((item) => item.item_key), ['PAPER234', 'NOPDF234']);
-  assert.equal(whole.papers[1].fulltext_status, 'no_pdf');
-  assert.deepEqual(whole.papers[1].passages, []);
-  assert.equal(whole.search.items_in_scope, 3);
-  assert.equal(whole.search.indexed_items, 2);
-  assert.equal(whole.search.index_phase, 'incomplete');
-  assert.equal(whole.papers[0].doi, '10.1000/test');
-  const [passage] = whole.papers[0].passages;
-  assert.equal(passage.page, 2);
-  assert.equal(passage.attachment_key, 'ATTACH23');
-  assert.equal(passage.zotero_url, 'zotero://open-pdf/library/items/ATTACH23?page=2');
+  const { structuredContent: found } = await api.call('search_papers', { query: '界面水' }, true);
+  assert.deepEqual(found.papers.map((item) => [item.item_key, item.has_pdf]), [['PAPER234', true], ['NOPDF234', false]]);
+  assert.equal(found.papers[0].doi, '10.1000/test');
+  assert.deepEqual(found.papers[0].passages, [{
+    page: 2,
+    excerpt: 'Hydrogen bonds enable proton transport in the interfacial water layer.',
+    zotero_url: 'zotero://open-pdf/library/items/ATTACH23?page=2',
+  }]);
+  assert.deepEqual(found.papers[1].passages, []);
+  assert.deepEqual(found.papers.map((item) => item.matched_in), [[], []]);
+  assert.deepEqual(found.search, {
+    match: 'hybrid', semantic_used: true, library_papers: 3, indexed_papers: 2, index_phase: 'incomplete',
+  });
+  assert.deepEqual([...searches[0].filterItemIDs].sort(), [1, 2, 3]);
+  assert.deepEqual([searches[0].mode, searches[0].keywordOnly, searches[0].topK], ['hybrid', false, 8]);
 
-  const { structuredContent: scoped } = await api.call('search_papers', { query: '界面水', collection_path: ['Parent', 'Child'] });
-  assert.equal(scoped.search.items_in_scope, 2);
-  const badScope = await api.call('search_papers', { query: 'probe', collection_path: ['Missing'] });
-  assert.equal(badScope.isError, true);
-
-  source.status = 'error';
-  const partial = await api.call('search_papers', { query: 'hydrogen' });
-  assert.equal(partial.structuredContent.papers[0].attachments[0].status, 'error');
-  assert.equal(partial.structuredContent.papers[0].passages[0].page, 2);
+  const { structuredContent: keyword } = await api.call('search_papers', { query: 'H2O', match: 'keyword', limit: 3 });
+  assert.equal(keyword.search.match, 'keyword');
+  assert.deepEqual([searches[1].keywordOnly, searches[1].topK], [true, 3]);
+  assert.equal((await api.call('search_papers', { query: 'probe', mode: 'fulltext' })).isError, true);
 });
 
-test('MCP reads original pages, preserves empty pages, and rejects stale or unrelated attachments', async (t) => {
+test('search_papers says where the query words occur and narrows by author and year', async (t) => {
+  const { service, searches } = fixture();
+  const handler = createMcpRequestHandler(service, '1.0.2', 32_768);
+  t.after(() => handler.close());
+  const api = client(handler);
+  const search = async (args) => (await api.call('search_papers', { query: 'hydrogen', ...args })).structuredContent;
+  const scope = () => [...searches.at(-1).filterItemIDs].sort();
+
+  // A title lookup tells the paper itself from papers whose text only mentions it, such as in a reference list.
+  const titled = await search({ query: 'Hydrogen transport', match: 'keyword' });
+  assert.deepEqual(titled.papers.map((item) => [item.item_key, item.matched_in]),
+    [['PAPER234', ['title', 'fulltext']], ['NOPDF234', []]]);
+  const cited = await search({ query: 'proton transport in interfacial water' });
+  assert.deepEqual(cited.papers[0].matched_in, ['fulltext']);
+  assert.deepEqual((await search({ query: 'Gong' })).papers[1].matched_in, ['authors']);
+
+  const byAuthor = await search({ author: 'TU' });
+  assert.deepEqual([scope(), byAuthor.search.papers_matching_filters], [[1], 1]);
+  await search({ author: 'gong' });
+  assert.deepEqual(scope(), [2, 3]);
+  const recent = await search({ year_from: 2023, year_to: 2023 });
+  assert.deepEqual([scope(), recent.search.papers_matching_filters], [[1], 1]);
+  const older = await search({ year_to: 2022 });
+  assert.deepEqual([older.papers, older.search.papers_matching_filters, older.search.library_papers], [[], 0, 3]);
+  const reversed = await api.call('search_papers', { query: 'hydrogen', year_from: 2024, year_to: 2020 });
+  assert.deepEqual([reversed.isError, text(reversed)], [true, 'year_from is after year_to.']);
+});
+
+test('Search drops passages whose PDF changed after indexing, for local and shared indexes', async (t) => {
+  const { service, pdf, chunk } = fixture();
+  const handler = createMcpRequestHandler(service, '1.0.2', 32_768);
+  t.after(() => handler.close());
+  const api = client(handler);
+  const passages = async () => (await api.call('search_papers', { query: 'hydrogen' })).structuredContent.papers[0].passages;
+
+  pdf.attachmentHash = 'revision-2';
+  assert.deepEqual(await passages(), []);
+
+  // Shared passages carry the file revision they were cut from; a missing file is compared with the synced one.
+  chunk.sourceFileHash = 'revision-2';
+  service.searchIndex.getItemChunks = () => [];
+  service.indexSync = { active: { index: { getItemById: () => true, getItemChunks: () => [chunk] } } };
+  assert.equal((await passages())[0].page, 2);
+  pdf.attachmentHash = 'revision-3';
+  assert.deepEqual(await passages(), []);
+  pdf.getFilePathAsync = async () => false;
+  pdf.attachmentSyncedHash = 'revision-2';
+  assert.equal((await passages())[0].page, 2);
+});
+
+test('get_fulltext returns page-marked text, continues from a start page and reads PDFs ahead of indexing', async (t) => {
+  const { service, paper, prefix, reads } = fixture();
+  const handler = createMcpRequestHandler(service, '1.0.2', 32_768);
+  t.after(() => handler.close());
+  const api = client(handler);
+
+  const whole = text(await api.call('get_fulltext', { item_key: paper.key }, true));
+  assert.equal(whole, [
+    'title: Hydrogen transport',
+    'item_key: PAPER234',
+    'attachment_key: ATTACH23',
+    'other_pdfs: SUPPLEM2 (Supplement)',
+    'pages: 1-4 of 4',
+    '',
+    '--- Page 1 (zotero://open-pdf/library/items/ATTACH23?page=1) ---',
+    '[No extractable text on this page]',
+    '',
+    `--- Page 2 (zotero://open-pdf/library/items/ATTACH23?page=2) ---\n${prefix[1]}`,
+    '',
+    '--- Page 3 (zotero://open-pdf/library/items/ATTACH23?page=3) ---',
+    '[No extractable text on this page]',
+    '',
+    `--- Page 4 (zotero://open-pdf/library/items/ATTACH23?page=4) ---\n${prefix[3]}`,
+  ].join('\n'));
+  assert.equal(reads[0].count, 64);
+  assert.ok(reads.every((read) => read.isPriority === true));
+
+  // Pages without text are marked, and a blank opening range still points to the pages after it.
+  const cover = text(await api.call('get_fulltext', { item_key: paper.key, max_pages: 1 }));
+  assert.match(cover, /^pages: 1-1 of 4\nnext_start_page: 2\n\n--- Page 1 .*---\n\[No extractable text on this page\]$/m);
+
+  const middle = text(await api.call('get_fulltext', { item_key: paper.key, start_page: 2, max_pages: 2 }));
+  assert.match(middle, /^pages: 2-3 of 4\nnext_start_page: 4$/m);
+  assert.doesNotMatch(middle, /Page 1 |Page 4 /);
+
+  const supplement = text(await api.call('get_fulltext', { item_key: paper.key, attachment_key: 'SUPPLEM2' }));
+  assert.match(supplement, /attachment_key: SUPPLEM2\nother_pdfs: ATTACH23 \(Full text\)/);
+  assert.equal(reads.at(-1).id, 11);
+
+  const readCount = reads.length;
+  const located = text(await api.call('get_fulltext', { item_key: paper.key, output: 'file_path' }));
+  assert.match(located, /attachment_key: ATTACH23\n.*\nfile_path: \/pdf$/);
+  assert.equal(reads.length, readCount, 'A file path needs no text extraction');
+
+  const beyond = await api.call('get_fulltext', { item_key: paper.key, start_page: 5 });
+  assert.deepEqual([beyond.isError, text(beyond)], [true, 'start_page is after the last page (4).']);
+  assert.equal((await api.call('get_fulltext', { item_key: paper.key, max_pages: 65 })).isError, true);
+});
+
+test('get_fulltext explains why a paper cannot be read', async (t) => {
   const { service, paper, pdf, prefix } = fixture();
   const handler = createMcpRequestHandler(service, '1.0.2', 32_768);
   t.after(() => handler.close());
   const api = client(handler);
-  const args = { item_key: paper.key, attachment_key: pdf.key, start_page: 1 };
+  const failure = async (args) => {
+    const result = await api.call('get_fulltext', { item_key: paper.key, ...args });
+    assert.equal(result.isError, true);
+    return text(result);
+  };
 
-  const read = await api.call('read_pdf_pages', { ...args, revision: 'revision-1', end_page: 3 }, true);
-  assert.equal(read.structuredContent.total_pages, 4);
-  assert.deepEqual(read.structuredContent.pages.map((page) => [page.page, page.status]), [[1, 'no_text'], [2, 'ok'], [3, 'no_text']]);
-  assert.equal(read.structuredContent.pages[1].text, prefix[1]);
-  const appendix = await api.call('read_pdf_pages', { ...args, start_page: 4 });
-  assert.equal(appendix.structuredContent.pages[0].text, prefix[3]);
-  const beyondFile = await api.call('read_pdf_pages', { ...args, start_page: 5 });
-  assert.equal(beyondFile.structuredContent.status, 'page_out_of_range');
+  assert.match(await failure({ item_key: 'UNKNOWN2' }), /No paper with this item_key/);
+  assert.match(await failure({ item_key: 'NOPDF234' }), /no PDF\./);
+  assert.match(await failure({ attachment_key: 'UNKNOWN2' }), /no PDF with this attachment_key/);
 
-  pdf.attachmentHash = 'revision-2';
-  const changed = await api.call('read_pdf_pages', { ...args, revision: 'revision-1' });
-  assert.equal(changed.structuredContent.status, 'attachment_changed');
-  const stale = await api.call('search_papers', { query: 'hydrogen' });
-  assert.equal(stale.structuredContent.papers[0].attachments[0].status, 'stale_index');
-  assert.deepEqual(stale.structuredContent.papers[0].passages, []);
-  pdf.getFilePathAsync = async () => false;
-  const missing = await api.call('read_pdf_pages', args);
-  assert.equal(missing.structuredContent.status, 'missing_file');
+  const read = Zotero.PDFWorker.getFullText;
+  Zotero.PDFWorker.getFullText = async (...args) => {
+    pdf.attachmentHash = 'revision-2';
+    return read(...args);
+  };
+  assert.match(await failure({}), /changed while it was read/);
+  pdf.attachmentHash = 'revision-1';
+  Zotero.PDFWorker.getFullText = async (...args) => {
+    pdf.parentItemID = 2;
+    return read(...args);
+  };
+  assert.match(await failure({}), /moved or removed from this paper/);
+  pdf.parentItemID = 1;
+  const locate = pdf.getFilePathAsync;
+  Zotero.PDFWorker.getFullText = async (...args) => {
+    pdf.getFilePathAsync = async () => false;
+    return read(...args);
+  };
+  assert.match(await failure({}), /not on this computer/);
+  pdf.getFilePathAsync = locate;
+  Zotero.PDFWorker.getFullText = read;
 
+  // A PDF moved to another item is no longer this paper's; the remaining PDF becomes the default.
   pdf.parentItemID = 2;
-  const moved = await api.call('read_pdf_pages', args);
-  assert.equal(moved.structuredContent.status, 'attachment_not_found');
-  const invalidRange = await api.call('read_pdf_pages', { ...args, end_page: 4 });
-  assert.equal(invalidRange.isError, true);
+  const remaining = text(await api.call('get_fulltext', { item_key: paper.key }));
+  assert.match(remaining, /^attachment_key: SUPPLEM2\npages: 1-4 of 4$/m);
+  pdf.parentItemID = 1;
+
+  prefix.fill('');
+  assert.match(await failure({}), /no text layer/);
+  pdf.getFilePathAsync = async () => false;
+  assert.match(await failure({}), /not on this computer/);
+});
+
+test('find_related_papers returns similar papers from My Library only', async (t) => {
+  const { service, paper } = fixture();
+  const handler = createMcpRequestHandler(service, '1.0.2', 32_768);
+  t.after(() => handler.close());
+  const api = client(handler);
+
+  const { structuredContent } = await api.call('find_related_papers', { item_key: paper.key }, true);
+  assert.deepEqual(structuredContent.papers.map((item) => [item.item_key, item.has_pdf]), [['NOPDF234', false]]);
+  const unindexed = await api.call('find_related_papers', { item_key: 'UNIDX234' });
+  assert.deepEqual([unindexed.isError, text(unindexed)], [true, 'This paper is not in the search index yet.']);
 });
 
 test('MCP searches wait in order, skip a cancelled request and advance after a failed search', { timeout: 5000 }, async (t) => {
@@ -237,7 +377,7 @@ test('MCP searches wait in order, skip a cancelled request and advance after a f
 });
 
 test('A second PDF read waits for the first while search continues independently', { timeout: 5000 }, async (t) => {
-  const { service, paper, pdf } = fixture();
+  const { service, paper } = fixture();
   const handler = createMcpRequestHandler(service, '1.0.2', 32_768);
   t.after(() => handler.close());
   const api = client(handler);
@@ -253,11 +393,11 @@ test('A second PDF read waits for the first while search continues independently
     await pending;
     return originalRead(...args);
   };
-  const args = { item_key: paper.key, attachment_key: pdf.key, start_page: 2 };
-  const first = api.call('read_pdf_pages', args);
+  const args = { item_key: paper.key, start_page: 2, max_pages: 1 };
+  const first = api.call('get_fulltext', args);
   await reading;
   let secondFinished = false;
-  const second = api.call('read_pdf_pages', { ...args, start_page: 4 }).finally(() => { secondFinished = true; });
+  const second = api.call('get_fulltext', { ...args, start_page: 4 }).finally(() => { secondFinished = true; });
   try {
     const search = await api.call('search_papers', { query: 'hydrogen' });
     assert.equal(search.structuredContent.papers[0].item_key, paper.key);
@@ -266,8 +406,8 @@ test('A second PDF read waits for the first while search continues independently
   } finally {
     release();
   }
-  assert.equal((await first).structuredContent.pages[0].page, 2);
-  assert.equal((await second).structuredContent.pages[0].page, 4);
+  assert.match(text(await first), /^pages: 2-2 of 4$/m);
+  assert.match(text(await second), /^pages: 4-4 of 4$/m);
 });
 
 test('Closing the HTTP socket aborts the tool and clears the disconnect watcher', { timeout: 5000 }, async (t) => {
@@ -388,4 +528,30 @@ test('MCP is lazy by default and waits for the port to close before reopening', 
   assert.equal(mcp.getState().running, true);
   await mcp.dispose();
   assert.equal(mcp.getState().running, false);
+});
+
+test('Each agent client gets a configuration in its own format with the endpoint and token', () => {
+  const url = 'http://127.0.0.1:23124/mcp';
+  const token = 'a'.repeat(64);
+  const config = Object.fromEntries(Object.keys(MCP_CLIENT_NAMES).map((client) => [client, mcpClientConfig(client, url, token)]));
+  assert.deepEqual(Object.keys(config), ['codex', 'claude-code', 'claude-desktop', 'dsh']);
+  assert.equal(config.codex, `[mcp_servers.zotero_vectorize]\nurl = "${url}"\nhttp_headers = { Authorization = "Bearer ${token}" }\n`);
+  assert.equal(config['claude-code'],
+    `claude mcp add --transport http --scope user zotero-vectorize ${url} --header "Authorization: Bearer ${token}"\n`);
+  assert.deepEqual(JSON.parse(config['claude-desktop']), { mcpServers: { 'zotero-vectorize': {
+    command: 'npx',
+    args: ['-y', 'mcp-remote', url, '--header', 'Authorization:${AUTH_HEADER}'],
+    env: { AUTH_HEADER: `Bearer ${token}` },
+  } } });
+  assert.equal(config.dsh, [
+    '- id: mcp-zotero-vectorize',
+    "  name: '@deepseek-ai/dsh-mcp-client'",
+    '  config:',
+    '    serverName: zotero-vectorize',
+    '    transport: streamable-http',
+    `    url: ${url}`,
+    '    headers:',
+    `      Authorization: 'Bearer ${token}'`,
+    '',
+  ].join('\n'));
 });

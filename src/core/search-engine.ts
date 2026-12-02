@@ -313,7 +313,7 @@ export class VectorSearchIndex {
         if (!prepared || prepared.foldDigits !== foldDigits) {
           prepared = { foldDigits, text: prepareLexicalText({
             title: item.title,
-            meta: `${item.creators} ${item.year} ${item.publicationTitle} ${item.tags.join(' ')}`,
+            meta: `${item.creators} ${item.year} ${item.publicationTitle} ${item.doi} ${item.tags.join(' ')}`,
             body: item.abstractNote,
           }, this.lexicalVocabulary, foldDigits) };
           this.lexicalText.set(item, prepared);

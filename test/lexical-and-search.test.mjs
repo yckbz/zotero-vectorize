@@ -423,6 +423,17 @@ test('Hybrid search retains strong fulltext evidence when metadata is weak', () 
   assert.ok(result.hits[0].score > result.hits[1].score);
 });
 
+test('Keyword search finds a paper without PDF text by its DOI', () => {
+  const index = new searchEngine.VectorSearchIndex();
+  const paper = (itemID, doi) => ({itemID, title: 'Catalyst design', creators: '', year: '2026',
+    publicationTitle: 'Nature Catalysis', doi, tags: [], abstractNote: '', vector: null});
+  index.loadAll([paper(1, '10.1038/s41929-026-00999-x'), paper(2, '10.1038/s41929-026-00123-y')], []);
+  const result = index.search({query: '10.1038/s41929-026-00999-x', mode: 'hybrid', queryVector: null, hybridAlpha: 0,
+    activeModelFingerprint: '', engineLabel: 'Lexical'});
+  assert.equal(result.hits[0].itemID, 1);
+  assert.ok(result.hits[0].score > (result.hits[1]?.score ?? 0));
+});
+
 test('Fulltext uses the calibrated score to choose the best passage and page', () => {
   const index = new searchEngine.VectorSearchIndex();
   const fingerprint = 'test:model:2';
