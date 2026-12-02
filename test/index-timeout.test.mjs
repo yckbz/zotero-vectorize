@@ -376,6 +376,9 @@ test('A rebuild requested during a single-item run runs after it instead of bein
   let busy = null;
   const fixture = await createFixture(t, (id) => id === 21 && busy);
   const service = await fixture.open();
+  // This test is about queueing, not timeouts. With the fixture's 50 ms limit a slow runner times out the held
+  // read, and the rebuild then reuses that read's late result instead of reading the PDF again.
+  service.indexer.readTimeoutMs = 10_000;
   await service.startIndexing();
   assert.deepEqual([fixture.requested.get(20), fixture.requested.get(21)], [1, 1]);
 
