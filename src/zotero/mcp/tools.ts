@@ -1,9 +1,12 @@
 import { createMcpHandler, McpServer, type CallToolResult } from '@modelcontextprotocol/server';
 import * as z from 'zod/v4';
 import { buildSnippet } from '../../core/chunker.ts';
+import { tokenizeForLexical } from '../../core/lexical.ts';
 import type { ZoteroItem } from '../../types/zotero.d.ts';
-import type { ChunkHitInfo } from '../../types/vectorize.ts';
-import { extractItemMetadata, extractPdfPages, getAttachmentSignature, isIndexableRegularItem } from '../extractor.ts';
+import type { ChunkHitInfo, ExtractedItemMetadata } from '../../types/vectorize.ts';
+import {
+  extractItemMetadata, extractPdfPages, extractYear, formatCreators, getAttachmentSignature, isIndexableRegularItem,
+} from '../extractor.ts';
 import type { VectorizeService } from '../service.ts';
 
 const DEFAULT_PAPERS = 8;
@@ -13,7 +16,8 @@ const MISSING_FILE = 'The PDF file is not on this computer. Opening it in Zotero
 
 const INSTRUCTIONS = `Zotero Vectorize gives read-only access to the user's Zotero library (My Library) on this computer.
 - When the user asks a research question or about a topic their papers may cover, search their library with search_papers before answering from general knowledge, and say which of their papers support the answer.
-- When the user describes a paper instead of naming it exactly, search with the details they give (topic, authors, year, venue, title words). If several results fit, list them briefly and ask which one they mean.
+- When the user describes a paper instead of naming it exactly, search with the details they give (topic, title words, venue) and narrow by author or year when they mention them. If several results fit, list them briefly and ask which one they mean.
+- matched_in tells where most of the query words occur. When looking for a specific paper, a result without "title" in matched_in is usually a different paper. If no result has it, the paper is probably not in the library, and results matched only in "fulltext" may just cite it.
 - To explain a paper, summarize it or answer detailed questions about it, read it with get_fulltext instead of relying on the abstract and excerpts. Continue from next_start_page when the remaining pages matter.
 - Use find_related_papers to widen reading around a paper.
 - Cite papers by title and with the zotero:// links the tools return.
@@ -25,6 +29,10 @@ const searchInput = z.strictObject({
   match: z.enum(['hybrid', 'keyword']).optional().describe(
     'hybrid (default) matches meaning and words, also across languages. keyword ranks by the query words only, ' +
     'for exact terms, formulas, names or identifiers; it tolerates word endings and small spelling differences.'),
+  author: z.string().trim().min(1).max(200).optional()
+    .describe('Only papers with an author whose name contains this text, such as a family name.'),
+  year_from: z.number().int().min(1000).max(9999).optional().describe('Only papers published in or after this year.'),
+  year_to: z.number().int().min(1000).max(9999).optional().describe('Only papers published in or before this year.'),
   limit: z.number().int().min(1).max(40).optional().describe(`Number of papers. Defaults to ${DEFAULT_PAPERS}.`),
 });
 const fulltextInput = z.strictObject({
@@ -114,10 +122,33 @@ function isPaperPdf(item: ZoteroItem | false, paper: ZoteroItem): item is Zotero
     item.libraryID === paper.libraryID && item.parentItemID === paper.id;
 }
 
-/** IDs of the top-level papers in My Library. */
-async function getLibraryPapers(libraryID: number): Promise<Set<number>> {
+/** The top-level papers in My Library. */
+async function getLibraryPapers(libraryID: number): Promise<ZoteroItem[]> {
   const items = await Zotero.Items.getAll(libraryID, true);
-  return new Set(items.filter((item) => isPaper(item, libraryID)).map((item) => item.id));
+  return items.filter((item) => isPaper(item, libraryID));
+}
+
+function fold(text: string): string {
+  return text.normalize('NFKC').toLowerCase();
+}
+
+function matchesFilters(paper: ZoteroItem, input: z.infer<typeof searchInput>): boolean {
+  if (input.author && !fold(formatCreators(paper)).includes(fold(input.author))) return false;
+  if (input.year_from === undefined && input.year_to === undefined) return true;
+  const year = Number(extractYear(paper));
+  return !!year && year >= (input.year_from ?? year) && year <= (input.year_to ?? year);
+}
+
+/** Names of the fields that contain at least half of the query's distinct words. */
+function matchedIn(query: string, fields: Array<[string, string]>): string[] {
+  const words = new Set(tokenizeForLexical(query));
+  if (!words.size) return [];
+  return fields.filter(([, text]) => {
+    const present = new Set(tokenizeForLexical(text));
+    let found = 0;
+    for (const word of words) if (present.has(word)) found++;
+    return found * 2 >= words.size;
+  }).map(([name]) => name);
 }
 
 async function getPaper(libraryID: number, key: string): Promise<ZoteroItem> {
@@ -132,8 +163,7 @@ async function getPaperPdfs(paper: ZoteroItem): Promise<ZoteroItem[]> {
   return attachments.filter((item) => isPaperPdf(item, paper));
 }
 
-function describePaper(paper: ZoteroItem, pdfs: ZoteroItem[]) {
-  const metadata = extractItemMetadata(paper);
+function describePaper(paper: ZoteroItem, metadata: ExtractedItemMetadata, pdfs: ZoteroItem[]) {
   return {
     item_key: paper.key,
     title: metadata.title,
@@ -180,17 +210,21 @@ async function findPassages(
     }
     if (!isCurrent(chunk)) continue;
     const page = chunk.pageIndex + 1;
-    passages.push({ page, excerpt: buildSnippet(chunk.text, 650), zotero_url: pdfLink(pdf.key, page) });
+    passages.push({ page, excerpt: buildSnippet(chunk.text, 650), zotero_url: pdfLink(pdf.key, page), text: chunk.text });
   }
   return passages;
 }
 
 async function searchPapers(service: VectorizeService, input: z.infer<typeof searchInput>, signal: AbortSignal) {
+  if (input.year_from !== undefined && input.year_to !== undefined && input.year_from > input.year_to) {
+    throw new ToolError('year_from is after year_to.');
+  }
   const libraryID = Zotero.Libraries.userLibraryID;
   const libraryPapers = await getLibraryPapers(libraryID);
+  const scope = new Set(libraryPapers.filter((paper) => matchesFilters(paper, input)).map((paper) => paper.id));
   const match = input.match ?? 'hybrid';
   const search = await service.search(input.query, {
-    mode: 'hybrid', keywordOnly: match === 'keyword', topK: input.limit ?? DEFAULT_PAPERS, filterItemIDs: libraryPapers, signal,
+    mode: 'hybrid', keywordOnly: match === 'keyword', topK: input.limit ?? DEFAULT_PAPERS, filterItemIDs: scope, signal,
   });
   const papers = [];
   for (const hit of search.hits) {
@@ -199,19 +233,30 @@ async function searchPapers(service: VectorizeService, input: z.infer<typeof sea
     if (!isPaper(paper, libraryID) || paper.id !== hit.itemID) continue;
     const pdfs = await getPaperPdfs(paper);
     const chunks = [hit.bestChunk, ...hit.extraHits].filter((chunk): chunk is ChunkHitInfo => !!chunk);
-    papers.push({ ...describePaper(paper, pdfs), passages: await findPassages(service, paper, pdfs, chunks, signal) });
+    const passages = await findPassages(service, paper, pdfs, chunks, signal);
+    const metadata = extractItemMetadata(paper);
+    papers.push({
+      ...describePaper(paper, metadata, pdfs),
+      matched_in: matchedIn(input.query, [
+        ['title', metadata.title], ['authors', metadata.creators], ['abstract', metadata.abstractNote],
+        ['fulltext', passages.map((passage) => passage.text).join('\n')],
+      ]),
+      passages: passages.map(({ text: _text, ...passage }) => passage),
+    });
   }
   const shared = service.indexSync?.active?.index;
   let indexedPapers = 0;
-  for (const id of libraryPapers) {
+  for (const { id } of libraryPapers) {
     if (shared?.getItemById(id) || service.searchIndex.getItemById(id)) indexedPapers++;
   }
+  const filtered = input.author !== undefined || input.year_from !== undefined || input.year_to !== undefined;
   return {
     papers,
     search: {
       match,
       semantic_used: search.diagnostics.vectorSearchUsed,
-      library_papers: libraryPapers.size,
+      library_papers: libraryPapers.length,
+      ...(filtered ? { papers_matching_filters: scope.size } : {}),
       indexed_papers: indexedPapers,
       index_phase: service.getIndexProgress().phase,
     },
@@ -267,14 +312,15 @@ async function getFulltext(input: z.infer<typeof fulltextInput>, signal: AbortSi
 async function findRelatedPapers(service: VectorizeService, input: z.infer<typeof relatedInput>, signal: AbortSignal) {
   const libraryID = Zotero.Libraries.userLibraryID;
   const source = await getPaper(libraryID, input.item_key);
-  const similar = await service.findIndexedSimilarItems(source.id, input.limit ?? DEFAULT_PAPERS, await getLibraryPapers(libraryID));
+  const libraryPapers = new Set((await getLibraryPapers(libraryID)).map((paper) => paper.id));
+  const similar = await service.findIndexedSimilarItems(source.id, input.limit ?? DEFAULT_PAPERS, libraryPapers);
   if (!similar) throw new ToolError('This paper is not in the search index yet.');
   const papers = [];
   for (const { item } of similar) {
     signal.throwIfAborted();
     const paper = await Zotero.Items.getByLibraryAndKeyAsync(libraryID, item.itemKey);
     if (!isPaper(paper, libraryID) || paper.id !== item.itemID) continue;
-    papers.push(describePaper(paper, await getPaperPdfs(paper)));
+    papers.push(describePaper(paper, extractItemMetadata(paper), await getPaperPdfs(paper)));
   }
   return { papers };
 }
@@ -287,10 +333,11 @@ export function createMcpRequestHandler(service: VectorizeService, version: stri
     const server = new McpServer({ name: 'zotero-vectorize', version }, { instructions: INSTRUCTIONS });
     const annotations = { readOnlyHint: true, openWorldHint: false };
     server.registerTool('search_papers', {
-      description: "Search the user's Zotero library by topic, question or details such as title words, authors, year or venue. " +
-        'The query may be in another language than the papers. Returns the best-matching papers with abstracts and their most ' +
-        'relevant PDF passages with page links. Read a paper with get_fulltext before relying on its details. ' +
-        'An empty result describes only this query and the reported index coverage.',
+      description: "Search the user's Zotero library by topic, question or details such as title words or venue, optionally " +
+        'only papers by an author or from a range of years. The query may be in another language than the papers. Returns ' +
+        'the best-matching papers with abstracts, their most relevant PDF passages with page links, and matched_in: the ' +
+        'fields (title, authors, abstract, fulltext passages) that contain at least half of the query words. Read a paper ' +
+        'with get_fulltext before relying on its details. An empty result describes only this query and the reported index coverage.',
       inputSchema: searchInput,
       annotations,
     }, (input) => runTool(() => searches.run(signal, () => searchPapers(service, input, signal)), signal));

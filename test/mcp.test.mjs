@@ -11,12 +11,14 @@ function fixture() {
   const paper = {
     id: 1, key: 'PAPER234', libraryID: 1, deleted: false,
     isRegularItem: () => true,
-    getField: (name) => ({ title: 'Hydrogen transport', DOI: '10.1000/test' })[name] ?? '',
+    getField: (name) => ({ title: 'Hydrogen transport', DOI: '10.1000/test', date: '2023-05-01' })[name] ?? '',
+    getCreators: () => [{ firstName: 'Wei', lastName: 'Tu' }],
     getAttachments: () => [10, 11],
   };
   const metadataOnly = {
     ...paper, id: 2, key: 'NOPDF234',
     getField: () => 'Article without a PDF',
+    getCreators: () => [{ name: 'Gong Group' }],
     getAttachments: () => [],
     getBestAttachments: async () => [],
   };
@@ -148,6 +150,7 @@ test('MCP lists three read-only tools with usage instructions and returns papers
     zotero_url: 'zotero://open-pdf/library/items/ATTACH23?page=2',
   }]);
   assert.deepEqual(found.papers[1].passages, []);
+  assert.deepEqual(found.papers.map((item) => item.matched_in), [[], []]);
   assert.deepEqual(found.search, {
     match: 'hybrid', semantic_used: true, library_papers: 3, indexed_papers: 2, index_phase: 'incomplete',
   });
@@ -158,6 +161,34 @@ test('MCP lists three read-only tools with usage instructions and returns papers
   assert.equal(keyword.search.match, 'keyword');
   assert.deepEqual([searches[1].keywordOnly, searches[1].topK], [true, 3]);
   assert.equal((await api.call('search_papers', { query: 'probe', mode: 'fulltext' })).isError, true);
+});
+
+test('search_papers says where the query words occur and narrows by author and year', async (t) => {
+  const { service, searches } = fixture();
+  const handler = createMcpRequestHandler(service, '1.0.2', 32_768);
+  t.after(() => handler.close());
+  const api = client(handler);
+  const search = async (args) => (await api.call('search_papers', { query: 'hydrogen', ...args })).structuredContent;
+  const scope = () => [...searches.at(-1).filterItemIDs].sort();
+
+  // A title lookup tells the paper itself from papers whose text only mentions it, such as in a reference list.
+  const titled = await search({ query: 'Hydrogen transport', match: 'keyword' });
+  assert.deepEqual(titled.papers.map((item) => [item.item_key, item.matched_in]),
+    [['PAPER234', ['title', 'fulltext']], ['NOPDF234', []]]);
+  const cited = await search({ query: 'proton transport in interfacial water' });
+  assert.deepEqual(cited.papers[0].matched_in, ['fulltext']);
+  assert.deepEqual((await search({ query: 'Gong' })).papers[1].matched_in, ['authors']);
+
+  const byAuthor = await search({ author: 'TU' });
+  assert.deepEqual([scope(), byAuthor.search.papers_matching_filters], [[1], 1]);
+  await search({ author: 'gong' });
+  assert.deepEqual(scope(), [2, 3]);
+  const recent = await search({ year_from: 2023, year_to: 2023 });
+  assert.deepEqual([scope(), recent.search.papers_matching_filters], [[1], 1]);
+  const older = await search({ year_to: 2022 });
+  assert.deepEqual([older.papers, older.search.papers_matching_filters, older.search.library_papers], [[], 0, 3]);
+  const reversed = await api.call('search_papers', { query: 'hydrogen', year_from: 2024, year_to: 2020 });
+  assert.deepEqual([reversed.isError, text(reversed)], [true, 'year_from is after year_to.']);
 });
 
 test('Search drops passages whose PDF changed after indexing, for local and shared indexes', async (t) => {
