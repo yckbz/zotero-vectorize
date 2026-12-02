@@ -584,6 +584,9 @@ test('Zotero publishes a manifest and private-library indexes stay local while a
   };
   await source.indexSync.syncNow();
   assert.equal(transport.uploads, 2);
+  source.updateConfig({ skipReferencePassages: true });
+  await source.indexSync.syncNow();
+  assert.equal(transport.uploads, 2, 'A local search preference does not republish the shared index');
   assert.deepEqual(transport.partUploads, transport.manifest.parts.map((part) => part.key));
   assert.deepEqual(transport.erased, []);
   assert.equal(publisher.items.get(4), publisher.carrier);

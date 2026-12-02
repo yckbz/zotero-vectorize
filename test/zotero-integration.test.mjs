@@ -192,6 +192,7 @@ test('VectorStore, BackgroundIndexer, and VectorizeService incremental lifecycle
     const cfgMod = await importTs('src/zotero/config.ts');
     const defaults = cfgMod.readPluginConfig();
     assert.deepEqual([defaults.chunkSize, defaults.chunkOverlap, defaults.maxPdfPages], [1024, 128, 64]);
+    assert.equal(defaults.skipReferencePassages, false);
     prefsMap.set('extensions.zotero-vectorize.chunkOverlap', 0);
     prefsMap.set('extensions.zotero-vectorize.maxPdfPages', 'invalid');
     const parsedCfg = cfgMod.readPluginConfig();
@@ -475,6 +476,22 @@ test('VectorStore, BackgroundIndexer, and VectorizeService incremental lifecycle
     const lexicalResult = await svc.search('attention');
     assert.equal(lexicalResult.hits[0].itemID, 10);
     assert.equal(lexicalResult.diagnostics.vectorSearchUsed, false);
+
+    // The reference-list preference reaches the search engine and can be switched back off.
+    const searchAsync = svc.searchIndex.searchAsync;
+    const skipSeen = [];
+    svc.searchIndex.searchAsync = function (options, signal) {
+      skipSeen.push(options.skipReferencePassages);
+      return searchAsync.call(this, options, signal);
+    };
+    await svc.search('attention');
+    svc.updateConfig({ skipReferencePassages: true });
+    assert.equal(prefsMap.get('extensions.zotero-vectorize.skipReferencePassages'), true);
+    assert.equal((await svc.search('attention')).hits[0].itemID, 10);
+    svc.updateConfig({ skipReferencePassages: false });
+    await svc.search('attention');
+    svc.searchIndex.searchAsync = searchAsync;
+    assert.deepEqual(skipSeen, [false, true, false]);
 
     // 6. Notifier delete cleans store and in-memory index
     assert.ok(notifierCallback);

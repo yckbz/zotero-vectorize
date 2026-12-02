@@ -668,6 +668,7 @@ export class VectorizeService {
       topK: options?.topK ?? config.maxResults,
       hybridAlpha: alpha,
       normalizeNotation: config.normalizeNotation,
+      skipReferencePassages: config.skipReferencePassages,
       filterItemIDs: options?.filterItemIDs,
     }, options?.signal);
     if (errorNote && !response.diagnostics.mismatchWarning) response.diagnostics.engineError = errorNote;

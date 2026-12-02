@@ -757,6 +757,9 @@ class VectorizePreferencesController {
         this.checkboxRow(doc, s.prefNormalizeNotation, cfg.normalizeNotation, (value) =>
           svc.updateConfig({ normalizeNotation: value })
         ),
+        this.checkboxRow(doc, s.prefSkipReferencePassages, cfg.skipReferencePassages, (value) =>
+          svc.updateConfig({ skipReferencePassages: value })
+        ),
         popoverChk,
         clearJumpChk,
       ])

@@ -29,6 +29,8 @@ export interface PluginConfig {
   defaultSearchMode: SearchMode;
   hybridSemanticWeight: number;
   normalizeNotation: boolean;
+  /** Local search preference; never part of a shared index's settings. */
+  skipReferencePassages: boolean;
   maxResults: number;
   enableTopSearchPopover: boolean;
   popoverMinChars: number;
