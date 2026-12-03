@@ -544,9 +544,10 @@ export class VectorStore {
 
   private async readChunks(conn: ZoteroDBConnectionInstance, profileId: string, itemID?: number, libraryID?: number): Promise<IndexedChunkRecord[]> {
     const chunkRows = await conn.queryAsync<Record<string, any>>(
-      `SELECT c.*, e.vector, p.dim, p.engine, p.model FROM fulltext_chunks c
+      `SELECT c.*, e.vector, p.dim, p.engine, p.model, s.chunking_key AS layout_key FROM fulltext_chunks c
        LEFT JOIN passage_embeddings e ON e.chunk_id = c.chunk_id AND e.profile_id = ?
        LEFT JOIN embedding_profiles p ON p.id = e.profile_id
+       LEFT JOIN attachment_state s ON s.attachment_id = c.attachment_id
        ${itemID !== undefined ? 'WHERE c.item_id = ?' : libraryID !== undefined
          ? 'WHERE c.item_id IN (SELECT item_id FROM item_vectors WHERE library_id = ?)' : ''}
        ORDER BY c.attachment_id, c.chunk_index`,
@@ -574,6 +575,7 @@ export class VectorStore {
         dim: vector ? vector.length : 0,
         modelFingerprint: vector ? buildModelFingerprint(row.engine, row.model, dim) : '',
         updatedAt: Number(row.updated_at) || 0,
+        chunkingKey: String(row.layout_key || ''),
       });
     }
 

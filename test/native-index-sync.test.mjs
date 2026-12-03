@@ -696,6 +696,8 @@ test('shared passage selection checks the page, text and vector and reports the 
   await publisher.shutdown(source);
 
   const receiver = await createDevice('subscriber', 100, 'off', 'openai');
+  // Passages cut with the publisher's layout are compared text for text.
+  receiver.prefs.set(PREFIX + 'chunkSize', 512);
   receiver.flags.pdfAvailable = true;
   await fs.writeFile(receiver.pdfFile, pdfBytes);
   const destination = await receiver.start();
@@ -744,6 +746,73 @@ test('shared passage selection checks the page, text and vector and reports the 
 
   await replacePublication([firstChunk, secondChunk]);
   await assertSearch(true);
+});
+
+test('shared passages on the same page stand in for local passages without vectors or from another layout', async (t) => {
+  const { createDevice, transport } = await setup(t);
+  const { hasPassageLayout } = await importTs('src/core/chunker.ts');
+  const publisher = await createDevice('publisher', 0, 'publish');
+  publisher.prefs.set(PREFIX + 'defaultSearchMode', 'metadata');
+  const source = await publisher.start();
+  await source.startIndexing();
+  await source.indexSync.syncNow();
+  await publisher.shutdown(source);
+
+  const receiver = await createDevice('subscriber', 100, 'off', 'openai');
+  // Passages cut with the publisher's layout are compared text for text.
+  receiver.prefs.set(PREFIX + 'chunkSize', 512);
+  receiver.flags.pdfAvailable = true;
+  await fs.writeFile(receiver.pdfFile, pdfBytes);
+  const destination = await receiver.start();
+  await destination.startIndexing();
+  destination.indexSync.setRole('receive');
+  await destination.indexSync.syncNow();
+  const [manifest, item, pdf, firstChunk, secondChunk] = String(transport.bytes).trimEnd().split('\n').map(JSON.parse);
+  const stored = await destination.store.getChunksForItem(101);
+  assert.ok(stored.length > 0 && stored.every((chunk) => chunk.vector && hasPassageLayout(chunk.chunkingKey, manifest)));
+
+  const replacePublication = async (chunks) => {
+    manifest.generation++;
+    const records = [item, pdf, ...chunks];
+    transport.bytes = Buffer.from([manifest, ...records, ['end', records.length]].map((row) => JSON.stringify(row)).join('\n') + '\n');
+    await destination.indexSync.syncNow();
+    assert.equal(destination.indexSync.getStatus().phase, 'ready');
+  };
+  const setLocal = (change) => destination.searchIndex.replaceItemChunks(101, stored.map((chunk) => ({ ...chunk, ...change })));
+  const usesShared = async (mode) => {
+    const { hits } = await destination.search('diffusion', { mode, filterItemIDs: new Set([101]) });
+    assert.deepEqual(hits.map((hit) => [hit.itemID, hit.bestChunk.pageIndex]), [[101, 1]]);
+    return Boolean(hits[0].bestChunk.sourceFileHash);
+  };
+
+  // The publisher cut the same page at other boundaries.
+  const rechunked = [...secondChunk];
+  rechunked[7] = `${secondChunk[7]} Continued on the same page.`;
+  await replacePublication([firstChunk, rechunked]);
+  assert.equal(await usesShared('fulltext'), false, 'A current local passage with a vector must match exactly');
+
+  setLocal({ vector: null, dim: 0, modelFingerprint: '' });
+  assert.equal(await usesShared('fulltext'), true);
+  assert.equal(await usesShared('hybrid'), true);
+
+  setLocal({ chunkingKey: '1:1024:128:0' });
+  assert.equal(await usesShared('fulltext'), true, 'Passages from an older chunker cannot be compared text for text');
+  setLocal({ chunkingKey: '' });
+  assert.equal(await usesShared('fulltext'), true, 'Passages from before layout tracking cannot either');
+
+  // A shared passage without a vector adds no semantic signal.
+  const unembedded = [...rechunked];
+  unembedded[8] = null;
+  await replacePublication([firstChunk, unembedded]);
+  setLocal({ vector: null, dim: 0, modelFingerprint: '' });
+  assert.equal(await usesShared('fulltext'), false);
+
+  // Pages missing from the shared index keep a stale local item local.
+  const otherPage = [...rechunked];
+  otherPage[3] = firstChunk[3];
+  await replacePublication([firstChunk, otherPage]);
+  setLocal({ chunkingKey: '1:1024:128:0' });
+  assert.equal(await usesShared('fulltext'), false);
 });
 
 test('offline sync, corrupted publications, account changes and model drift preserve the local index', async (t) => {

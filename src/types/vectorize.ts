@@ -135,6 +135,8 @@ export interface IndexedChunkRecord {
   modelFingerprint: string;
   updatedAt: number;
   sourceFileHash?: string;
+  /** The chunking key of the attachment's index state when read from the local store; empty for untracked rows. */
+  chunkingKey?: string;
 }
 
 export interface AttachmentStateRecord {
