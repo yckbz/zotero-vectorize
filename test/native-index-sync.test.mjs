@@ -577,6 +577,7 @@ test('Zotero publishes a manifest and private-library indexes stay local while a
   assert.doesNotMatch(String(transport.bytes), /GRP00001|Private group spectra|local-secret/);
   await source.indexSync.syncNow();
   assert.equal(transport.uploads, 1);
+  assert.equal(transport.manifest.snapshot.hybridSemanticWeight, 0.35, 'A local publisher shares its default weight');
   source.updateConfig({ hybridSemanticWeight: 0.25 });
   publisher.flags.onReadRevision = () => {
     publisher.flags.onReadRevision = undefined;
@@ -584,6 +585,9 @@ test('Zotero publishes a manifest and private-library indexes stay local while a
   };
   await source.indexSync.syncNow();
   assert.equal(transport.uploads, 2);
+  source.updateConfig({ skipReferencePassages: true });
+  await source.indexSync.syncNow();
+  assert.equal(transport.uploads, 2, 'A local search preference does not republish the shared index');
   assert.deepEqual(transport.partUploads, transport.manifest.parts.map((part) => part.key));
   assert.deepEqual(transport.erased, []);
   assert.equal(publisher.items.get(4), publisher.carrier);
@@ -692,6 +696,8 @@ test('shared passage selection checks the page, text and vector and reports the 
   await publisher.shutdown(source);
 
   const receiver = await createDevice('subscriber', 100, 'off', 'openai');
+  // Passages cut with the publisher's layout are compared text for text.
+  receiver.prefs.set(PREFIX + 'chunkSize', 512);
   receiver.flags.pdfAvailable = true;
   await fs.writeFile(receiver.pdfFile, pdfBytes);
   const destination = await receiver.start();
@@ -740,6 +746,84 @@ test('shared passage selection checks the page, text and vector and reports the 
 
   await replacePublication([firstChunk, secondChunk]);
   await assertSearch(true);
+});
+
+test('shared passages on the same page stand in for local passages without vectors or from another layout', async (t) => {
+  const { createDevice, transport } = await setup(t);
+  const { hasPassageLayout } = await importTs('src/core/chunker.ts');
+  const publisher = await createDevice('publisher', 0, 'publish');
+  publisher.prefs.set(PREFIX + 'defaultSearchMode', 'metadata');
+  const source = await publisher.start();
+  await source.startIndexing();
+  await source.indexSync.syncNow();
+  await publisher.shutdown(source);
+
+  const receiver = await createDevice('subscriber', 100, 'off', 'openai');
+  // Passages cut with the publisher's layout are compared text for text.
+  receiver.prefs.set(PREFIX + 'chunkSize', 512);
+  receiver.flags.pdfAvailable = true;
+  await fs.writeFile(receiver.pdfFile, pdfBytes);
+  const destination = await receiver.start();
+  await destination.startIndexing();
+  destination.indexSync.setRole('receive');
+  await destination.indexSync.syncNow();
+  const [manifest, item, pdf, firstChunk, secondChunk] = String(transport.bytes).trimEnd().split('\n').map(JSON.parse);
+  const stored = await destination.store.getChunksForItem(101);
+  assert.ok(stored.length > 0 && stored.every((chunk) => chunk.vector && hasPassageLayout(chunk.chunkingKey, manifest)));
+
+  const replacePublication = async (chunks) => {
+    manifest.generation++;
+    const records = [item, pdf, ...chunks];
+    transport.bytes = Buffer.from([manifest, ...records, ['end', records.length]].map((row) => JSON.stringify(row)).join('\n') + '\n');
+    await destination.indexSync.syncNow();
+    assert.equal(destination.indexSync.getStatus().phase, 'ready');
+  };
+  const setLocal = (change) => destination.searchIndex.replaceItemChunks(101, stored.map((chunk) => ({ ...chunk, ...change })));
+  const usesShared = async (mode, extra = {}) => {
+    const { hits } = await destination.search('diffusion', { ...extra, mode, filterItemIDs: new Set([101]) });
+    assert.deepEqual(hits.map((hit) => [hit.itemID, hit.bestChunk.pageIndex]), [[101, 1]]);
+    return Boolean(hits[0].bestChunk.sourceFileHash);
+  };
+
+  // The publisher cut the same page at other boundaries.
+  const rechunked = [...secondChunk];
+  rechunked[7] = `${secondChunk[7]} Continued on the same page.`;
+  await replacePublication([firstChunk, rechunked]);
+  assert.equal(await usesShared('fulltext'), false, 'A current local passage with a vector must match exactly');
+
+  setLocal({ vector: null, dim: 0, modelFingerprint: '' });
+  assert.equal(await usesShared('fulltext'), true);
+  assert.equal(await usesShared('hybrid'), true);
+
+  setLocal({ chunkingKey: '1:1024:128:0' });
+  assert.equal(await usesShared('fulltext'), true, 'Passages from an older chunker cannot be compared text for text');
+  setLocal({ chunkingKey: '' });
+  assert.equal(await usesShared('fulltext'), true, 'Passages from before layout tracking cannot either');
+
+  // A publisher that re-chunks while its embedding engine is unavailable publishes partly embedded pages.
+  const sibling = ['chunk', rechunked[1], 2, rechunked[3], rechunked[4], rechunked[6] + 1, rechunked[6] + 40,
+    'Diffusion barriers along the tube axis.', null];
+  await replacePublication([firstChunk, rechunked, sibling]);
+  setLocal({ chunkingKey: '1:1024:128:0' });
+  assert.equal(await usesShared('fulltext'), false, 'A stale passage with a vector needs a fully embedded page');
+  setLocal({ vector: null, dim: 0, modelFingerprint: '' });
+  assert.equal(await usesShared('fulltext'), true, 'A passage without a vector loses nothing on a partly embedded page');
+  assert.equal(await usesShared('hybrid'), true);
+  assert.equal(await usesShared('hybrid', { keywordOnly: true }), true);
+
+  // A shared passage without a vector adds no semantic signal.
+  const unembedded = [...rechunked];
+  unembedded[8] = null;
+  await replacePublication([firstChunk, unembedded]);
+  setLocal({ vector: null, dim: 0, modelFingerprint: '' });
+  assert.equal(await usesShared('fulltext'), false);
+
+  // Pages missing from the shared index keep a stale local item local.
+  const otherPage = [...rechunked];
+  otherPage[3] = firstChunk[3];
+  await replacePublication([firstChunk, otherPage]);
+  setLocal({ chunkingKey: '1:1024:128:0' });
+  assert.equal(await usesShared('fulltext'), false);
 });
 
 test('offline sync, corrupted publications, account changes and model drift preserve the local index', async (t) => {
@@ -1461,7 +1545,7 @@ test('single-document changes transfer only changed shards and an offline receiv
   assert.equal(added.length, 1);
   assert.deepEqual(transport.partUploads, added.map((part) => part.key));
   assert.ok(unchanged.every(({ key }) => transport.remote.has(key) && !transport.erased.includes(key)));
-  source.updateConfig({ hybridSemanticWeight: 0.35 });
+  source.updateConfig({ hybridSemanticWeight: 0.45 });
   await source.indexSync.syncNow();
   const third = transport.manifest;
   assert.ok(third.snapshot.generation > second.snapshot.generation);
@@ -2260,7 +2344,8 @@ test('a concurrent carrier update cannot be overwritten by a prepared generation
     publisher.carrier.attachmentSyncedHash = digest(bytes);
     return dimensions;
   };
-  source.updateConfig({ hybridSemanticWeight: 0.35 });
+  // Any weight but the local default (0.35) changes the snapshot, so the publisher prepares a new generation.
+  source.updateConfig({ hybridSemanticWeight: 0.45 });
   await source.indexSync.syncNow();
   assert.equal(source.indexSync.getStatus().phase, 'conflict');
   assert.deepEqual(transport.manifest, changedHead);
@@ -2279,7 +2364,8 @@ test('a conflicting remote carrier blocks a new publication before any parts are
   const current = transport.manifest;
   const uploads = transport.partUploads.length;
   transport.remoteHashes.set(publisher.carrier.key, '0'.repeat(32));
-  source.updateConfig({ hybridSemanticWeight: 0.35 });
+  // Any weight but the local default (0.35) changes the snapshot, so the publisher prepares a new generation.
+  source.updateConfig({ hybridSemanticWeight: 0.45 });
   await source.indexSync.syncNow();
   assert.equal(source.indexSync.getStatus().phase, 'conflict');
   assert.deepEqual(transport.manifest, current);
@@ -2376,9 +2462,11 @@ test('committed generation identity survives missing cache data and rejects stal
   await source.startIndexing();
   await source.indexSync.syncNow();
   const older = transport.bytes;
-  source.updateConfig({ hybridSemanticWeight: 0.35 });
+  // Any weight but the local default (0.35) changes the snapshot, so the publisher prepares a new generation.
+  source.updateConfig({ hybridSemanticWeight: 0.45 });
   await source.indexSync.syncNow();
   const latest = transport.manifest;
+  assert.ok(latest.snapshot.generation > JSON.parse(String(older).split('\n')[0]).generation);
   await publisher.shutdown(source);
 
   const receiver = await createDevice('receiver', 100, 'receive');

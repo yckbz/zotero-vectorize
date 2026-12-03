@@ -181,3 +181,12 @@ test('chunkingKeyFor carries the chunker version', () => {
   assert.equal(chunker.CHUNKER_VERSION, 2);
   assert.equal(chunker.chunkingKeyFor({ chunkSize: 1024, chunkOverlap: 256, maxPdfPages: 64 }), '2:1024:256:64');
 });
+
+test('hasPassageLayout compares passage boundaries and ignores the page limit', () => {
+  const layout = { chunkSize: 1024, chunkOverlap: 256 };
+  assert.equal(chunker.hasPassageLayout('2:1024:256:64', layout), true);
+  assert.equal(chunker.hasPassageLayout('2:1024:256:0', layout), true);
+  assert.equal(chunker.hasPassageLayout('1:1024:256:64', layout), false);
+  assert.equal(chunker.hasPassageLayout('2:1024:128:64', layout), false);
+  assert.equal(chunker.hasPassageLayout('', layout), false);
+});

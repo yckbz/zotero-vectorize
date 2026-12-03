@@ -153,7 +153,11 @@ export type LocaleStrings = {
   prefDefaultMode: string;
   prefEnablePopover: string;
   prefSemanticWeight: string;
+  prefSemanticWeightDefault: string;
+  prefSemanticWeightReset: string;
+  prefSemanticWeightHint: string;
   prefNormalizeNotation: string;
+  prefSkipReferencePassages: string;
   prefClearOnJump: string;
   prefLanguage: string;
   prefPrivacyBadge: string;
@@ -332,7 +336,11 @@ const ZH_CN: LocaleStrings = {
   prefDefaultMode: '默认检索范围',
   prefEnablePopover: '在顶部检索框输入时自动弹出语义候选浮层',
   prefSemanticWeight: '语义向量权重（0 = 纯词法，1 = 纯向量）',
+  prefSemanticWeightDefault: '默认',
+  prefSemanticWeightReset: '恢复默认',
+  prefSemanticWeightHint: '未手动调整时按引擎取默认值：本地模型 0.35，Ollama 与 OpenAI 兼容 API 0.85。',
   prefNormalizeNotation: '允许普通数字匹配上下标数字',
+  prefSkipReferencePassages: '全文检索时跳过参考文献列表（搜题目时不再命中引用它的文献）',
   prefClearOnJump: '点击候选跳转到 PDF 后自动清空顶部检索框',
   prefLanguage: '界面语言',
   prefPrivacyBadge: '本地索引保存在独立的 vectorize.sqlite 中',
@@ -511,7 +519,11 @@ const EN_US: LocaleStrings = {
   prefDefaultMode: 'Default Search Mode',
   prefEnablePopover: 'Auto-open semantic popover under top search bar',
   prefSemanticWeight: 'Semantic Weight (0 = lexical, 1 = dense vector)',
+  prefSemanticWeightDefault: 'default',
+  prefSemanticWeightReset: 'Reset',
+  prefSemanticWeightHint: 'Until you change it, the weight follows the engine: 0.35 for local models, 0.85 for Ollama and OpenAI-compatible APIs.',
   prefNormalizeNotation: 'Match plain digits to superscript and subscript digits',
+  prefSkipReferencePassages: 'Skip reference lists in full-text search (a title search no longer matches papers that cite it)',
   prefClearOnJump: 'Clear top search bar after jumping to a PDF page',
   prefLanguage: 'UI Language',
   prefPrivacyBadge: 'Local indexes are stored in a separate vectorize.sqlite file',

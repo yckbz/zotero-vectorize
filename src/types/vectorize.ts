@@ -27,8 +27,11 @@ export interface PluginConfig {
   autoIndexOnChange: boolean;
   // Search & UI
   defaultSearchMode: SearchMode;
-  hybridSemanticWeight: number;
+  /** Semantic share of hybrid ranking; null uses the engine's default (see effectiveHybridWeight). */
+  hybridSemanticWeight: number | null;
   normalizeNotation: boolean;
+  /** Local search preference; never part of a shared index's settings. */
+  skipReferencePassages: boolean;
   maxResults: number;
   enableTopSearchPopover: boolean;
   popoverMinChars: number;
@@ -132,6 +135,8 @@ export interface IndexedChunkRecord {
   modelFingerprint: string;
   updatedAt: number;
   sourceFileHash?: string;
+  /** The chunking key of the attachment's index state when read from the local store; empty for untracked rows. */
+  chunkingKey?: string;
 }
 
 export interface AttachmentStateRecord {

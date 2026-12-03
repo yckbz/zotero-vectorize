@@ -30,6 +30,8 @@ Open **Semantically Similar Papers** in the item pane to browse related papers f
 
 Cross-language semantic search uses the selected embedding model. In Search Settings, you can enable plain-digit matching to find formatted digits such as `x₂` or `x²` with `x2`.
 
+Enable **Skip reference lists in full-text search** so that searching for a paper's title no longer matches the reference lists of papers that cite it. It only changes search, not the index, so you can switch it at any time. Reference entries in Western formats are recognized; Chinese (GB/T 7714) entries remain searchable.
+
 The package declares Zotero 7.0 as its minimum version.
 
 ## Indexing

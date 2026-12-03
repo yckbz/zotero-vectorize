@@ -17,12 +17,13 @@ import { VectorSearchIndex } from '../core/search-engine.ts';
 import { embeddingSettings, resolveEmbeddingProfile, type EmbeddingProfile } from './embedding-profile.ts';
 import { extractItemMetadata, isIndexableRegularItem } from './extractor.ts';
 import { rotateBackups } from '../core/compat-json.ts';
-import { observeConfigChanges, readPluginConfig, writePluginConfig } from './config.ts';
+import { effectiveHybridWeight, observeConfigChanges, readPluginConfig, writePluginConfig } from './config.ts';
 import { VectorStore } from './vector-store.ts';
 import { BackgroundIndexer } from './indexer.ts';
 import { IndexSync } from './index-sync.ts';
 import { getStrings } from './i18n.ts';
-import { syncSearchConfig } from './sync-snapshot.ts';
+import { syncSearchConfig, type SyncHeader } from './sync-snapshot.ts';
+import { hasPassageLayout } from '../core/chunker.ts';
 
 const ENGINE_SETTINGS = [
   'engine', 'localModelId', 'localModelDir', 'localMaxSeqLength', 'ollamaUrl', 'ollamaModel',
@@ -55,21 +56,41 @@ function passagePageKey(chunk: IndexedChunkRecord): string {
   return `${chunk.attachmentID}:${chunk.attachmentKey}:${chunk.pageIndex}`;
 }
 
-function coversLocalPassages(local: readonly IndexedChunkRecord[], shared: readonly IndexedChunkRecord[]): boolean {
+/**
+ * Whether the shared index can stand in for an item's local passages. A local passage must stay searchable on
+ * the same page, including its semantic representation, so local pages missing from a shorter shared index keep
+ * the item local. Passages are compared text for text when that comparison means something; different
+ * boundaries never match, so other passages are covered by their page instead.
+ * - A local passage without a vector adds no semantic signal. Any shared passage with a vector on its page covers
+ *   it, even when the page is only partly embedded: the page text stays searchable by its words either way.
+ * - A local passage with a vector, cut under another passage layout than the shared index, needs every shared
+ *   passage on its page to have a vector. On a partly embedded page its text may sit in a passage that semantic
+ *   search cannot reach, while the local item still has its own vectors.
+ */
+function coversLocalPassages(
+  local: readonly IndexedChunkRecord[], shared: readonly IndexedChunkRecord[],
+  layout: { chunkSize: number; chunkOverlap: number }
+): boolean {
   if (!local.length) return true;
-  if (local.length > shared.length) return false;
 
-  // Each search unit must still be available on the same page, including its semantic representation.
   const passagesByPage = new Map<string, Map<string, boolean>>();
+  const embeddedPages = new Set<string>();
+  const partlyEmbeddedPages = new Set<string>();
   for (const chunk of shared) {
     const key = passagePageKey(chunk);
     const passages = passagesByPage.get(key) ?? new Map<string, boolean>();
     passages.set(chunk.text, chunk.vector !== null || passages.get(chunk.text) === true);
     passagesByPage.set(key, passages);
+    (chunk.vector ? embeddedPages : partlyEmbeddedPages).add(key);
   }
   return local.every((chunk) => {
-    const vectorized = passagesByPage.get(passagePageKey(chunk))?.get(chunk.text);
-    return vectorized !== undefined && (!chunk.vector || vectorized);
+    const key = passagePageKey(chunk);
+    const vectorized = passagesByPage.get(key)?.get(chunk.text);
+    if (vectorized !== undefined && (!chunk.vector || vectorized)) return true;
+    if (!chunk.vector) return embeddedPages.has(key);
+    // Chunks built in memory carry no key and keep the exact comparison.
+    const stale = chunk.chunkingKey !== undefined && !hasPassageLayout(chunk.chunkingKey, layout);
+    return stale && embeddedPages.has(key) && !partlyEmbeddedPages.has(key);
   });
 }
 
@@ -576,15 +597,18 @@ export class VectorizeService {
     }
   }
 
-  private selectSearchSources(shared: VectorSearchIndex, mode: SearchMode, scope?: ReadonlySet<number> | null) {
+  private selectSearchSources(
+    shared: { index: VectorSearchIndex; manifest: SyncHeader }, mode: SearchMode, scope?: ReadonlySet<number> | null
+  ) {
     const sharedIDs = new Set<number>();
     const localIDs = new Set<number>();
     let indexedChunks = 0;
-    for (const item of shared.getAllItems()) {
+    for (const item of shared.index.getAllItems()) {
       const local = this.searchIndex.getItemById(item.itemID);
       if (local && mode !== 'fulltext' && local.vector && !item.vector) continue;
-      const chunks = shared.getItemChunks(item.itemID);
-      if (mode !== 'metadata' && !coversLocalPassages(this.searchIndex.getItemChunks(item.itemID), chunks)) continue;
+      const chunks = shared.index.getItemChunks(item.itemID);
+      if (mode !== 'metadata' &&
+          !coversLocalPassages(this.searchIndex.getItemChunks(item.itemID), chunks, shared.manifest)) continue;
       sharedIDs.add(item.itemID);
       indexedChunks += chunks.length;
     }
@@ -615,13 +639,13 @@ export class VectorizeService {
     if (shared) {
       const config = syncSearchConfig(shared.manifest, this.config);
       const mode = options?.mode ?? config.defaultSearchMode;
-      const { sharedIDs, localIDs, coverage } = this.selectSearchSources(shared.index, mode, options?.filterItemIDs);
+      const { sharedIDs, localIDs, coverage } = this.selectSearchSources(shared, mode, options?.filterItemIDs);
       if (sharedIDs.size) {
         const sharedOptions = { ...options, mode,
           topK: options?.topK ?? config.maxResults, filterItemIDs: sharedIDs };
         let remote: SearchResponse | undefined;
         try {
-          if (shared.manifest.engine !== 'ollama' || !clean || options?.keywordOnly || config.hybridSemanticWeight === 0 ||
+          if (shared.manifest.engine !== 'ollama' || !clean || options?.keywordOnly || effectiveHybridWeight(config) === 0 ||
               !shared.index.hasVectors(mode) ||
               (await shared.provider.getModelRevision?.(true)) === shared.manifest.revision) {
             remote = await this.searchIndexWithConfig(clean, sharedOptions, shared.index, config, shared.provider);
@@ -655,7 +679,7 @@ export class VectorizeService {
     query: string, options: SearchOptions | undefined, index: VectorSearchIndex, config: PluginConfig, provider?: EmbeddingProvider
   ): Promise<SearchResponse> {
     const mode = options?.mode ?? config.defaultSearchMode;
-    const alpha = options?.keywordOnly ? 0 : config.hybridSemanticWeight;
+    const alpha = options?.keywordOnly ? 0 : effectiveHybridWeight(config);
     const { vec, fp, engineLabel, errorNote } = query && alpha > 0 && index.hasVectors(mode)
       ? await this.embedQueryCached(query, config, options?.signal, provider)
       : { vec: null, fp: '', engineLabel: 'Lexical', errorNote: undefined };
@@ -668,6 +692,7 @@ export class VectorizeService {
       topK: options?.topK ?? config.maxResults,
       hybridAlpha: alpha,
       normalizeNotation: config.normalizeNotation,
+      skipReferencePassages: config.skipReferencePassages,
       filterItemIDs: options?.filterItemIDs,
     }, options?.signal);
     if (errorNote && !response.diagnostics.mismatchWarning) response.diagnostics.engineError = errorNote;
@@ -735,7 +760,7 @@ export class VectorizeService {
     if (!shared) return this.getStats();
     // The summary includes searchable PDF passages even when the default mode is metadata-only.
     const mode = shared.manifest.defaultSearchMode === 'fulltext' ? 'fulltext' : 'hybrid';
-    return this.selectSearchSources(shared.index, mode).coverage;
+    return this.selectSearchSources(shared, mode).coverage;
   }
 
   async exportCompatJsonToFolder(folderPath: string, profileID?: string): Promise<{ items: number; chunks: number; files: string[] }> {

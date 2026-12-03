@@ -192,6 +192,7 @@ test('VectorStore, BackgroundIndexer, and VectorizeService incremental lifecycle
     const cfgMod = await importTs('src/zotero/config.ts');
     const defaults = cfgMod.readPluginConfig();
     assert.deepEqual([defaults.chunkSize, defaults.chunkOverlap, defaults.maxPdfPages], [1024, 128, 64]);
+    assert.equal(defaults.skipReferencePassages, false);
     prefsMap.set('extensions.zotero-vectorize.chunkOverlap', 0);
     prefsMap.set('extensions.zotero-vectorize.maxPdfPages', 'invalid');
     const parsedCfg = cfgMod.readPluginConfig();
@@ -470,11 +471,42 @@ test('VectorStore, BackgroundIndexer, and VectorizeService incremental lifecycle
     assert.equal(db.prepare("SELECT item_id FROM item_vectors WHERE item_id = 30").get(), undefined);
     db.close();
 
+    // Without a chosen weight, the local engine searches with its own default.
+    const alphas = [];
+    const searchWithAlpha = svc.searchIndex.searchAsync;
+    svc.searchIndex.searchAsync = function (options, signal) {
+      alphas.push(options.hybridAlpha);
+      return searchWithAlpha.call(this, options, signal);
+    };
+    await svc.search('attention');
+    svc.updateConfig({ hybridSemanticWeight: 0.6 });
+    await svc.search('attention');
+    svc.updateConfig({ hybridSemanticWeight: null });
+    await svc.search('attention');
+    assert.deepEqual(alphas, [0.35, 0.6, 0.35]);
+    delete svc.searchIndex.searchAsync;
+
     svc.updateConfig({ hybridSemanticWeight: 0 });
     svc.providerManager.getProvider = async () => { throw new Error('Lexical search called the embedding provider'); };
     const lexicalResult = await svc.search('attention');
     assert.equal(lexicalResult.hits[0].itemID, 10);
     assert.equal(lexicalResult.diagnostics.vectorSearchUsed, false);
+
+    // The reference-list preference reaches the search engine and can be switched back off.
+    const searchAsync = svc.searchIndex.searchAsync;
+    const skipSeen = [];
+    svc.searchIndex.searchAsync = function (options, signal) {
+      skipSeen.push(options.skipReferencePassages);
+      return searchAsync.call(this, options, signal);
+    };
+    await svc.search('attention');
+    svc.updateConfig({ skipReferencePassages: true });
+    assert.equal(prefsMap.get('extensions.zotero-vectorize.skipReferencePassages'), true);
+    assert.equal((await svc.search('attention')).hits[0].itemID, 10);
+    svc.updateConfig({ skipReferencePassages: false });
+    await svc.search('attention');
+    svc.searchIndex.searchAsync = searchAsync;
+    assert.deepEqual(skipSeen, [false, true, false]);
 
     // 6. Notifier delete cleans store and in-memory index
     assert.ok(notifierCallback);

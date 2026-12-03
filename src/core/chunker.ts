@@ -13,7 +13,17 @@ export const CHUNKER_VERSION = 2;
 
 /** Identifies how an attachment's passages were produced, stored with its index state. */
 export function chunkingKeyFor(config: { chunkSize: number; chunkOverlap: number; maxPdfPages: number }): string {
-  return `${CHUNKER_VERSION}:${config.chunkSize}:${config.chunkOverlap}:${config.maxPdfPages}`;
+  return `${passageLayoutFor(config)}:${config.maxPdfPages}`;
+}
+
+/** The part of a chunking key that decides passage boundaries. The page limit only decides which pages exist. */
+export function passageLayoutFor(config: { chunkSize: number; chunkOverlap: number }): string {
+  return `${CHUNKER_VERSION}:${config.chunkSize}:${config.chunkOverlap}`;
+}
+
+/** Whether passages stored under a chunking key were cut with the given layout. Keys from before layout tracking are empty. */
+export function hasPassageLayout(chunkingKey: string, config: { chunkSize: number; chunkOverlap: number }): boolean {
+  return chunkingKey.split(':').slice(0, 3).join(':') === passageLayoutFor(config);
 }
 
 export interface ChunkingOptions {

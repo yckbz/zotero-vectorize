@@ -14,6 +14,7 @@ import {
   prepareLexicalText,
   shouldFoldDigits,
 } from './lexical.ts';
+import { isBibliographyPassage } from './reference-passages.ts';
 
 export interface SearchQueryOptions {
   query: string;
@@ -24,6 +25,8 @@ export interface SearchQueryOptions {
   topK?: number;
   hybridAlpha?: number; // [0..1] weight for dense semantic vs lexical
   normalizeNotation?: boolean;
+  /** Leave out full-text passages that are bibliography entries, so cited titles do not match citing papers. */
+  skipReferencePassages?: boolean;
   filterItemIDs?: Set<number> | null;
 }
 
@@ -38,6 +41,8 @@ export class VectorSearchIndex {
     text: ReturnType<typeof prepareLexicalText>;
   }>();
   private lexicalVocabulary = new Map<string, string>();
+  // Classified on first use; records are replaced, never edited, when their text changes.
+  private bibliographyPassages = new WeakMap<IndexedChunkRecord, boolean>();
 
   clear(): void {
     this.itemsById.clear();
@@ -47,6 +52,16 @@ export class VectorSearchIndex {
     this.chunksByItemId.clear();
     this.lexicalText = new WeakMap();
     this.lexicalVocabulary.clear();
+    this.bibliographyPassages = new WeakMap();
+  }
+
+  private isBibliography(chunk: IndexedChunkRecord): boolean {
+    let flagged = this.bibliographyPassages.get(chunk);
+    if (flagged === undefined) {
+      flagged = isBibliographyPassage(chunk.text);
+      this.bibliographyPassages.set(chunk, flagged);
+    }
+    return flagged;
   }
 
   loadAll(items: IndexedItemRecord[], chunks: IndexedChunkRecord[]): void {
@@ -336,6 +351,7 @@ export class VectorSearchIndex {
       for (const chunk of chunks) {
         if (++processed % 32 === 0) yield;
         if (options.filterItemIDs && !options.filterItemIDs.has(chunk.itemID)) continue;
+        if (options.skipReferencePassages && this.isBibliography(chunk)) continue;
 
         let sem = 0;
         let compatibleVector = false;

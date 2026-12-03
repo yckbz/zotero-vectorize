@@ -24,8 +24,9 @@ export const DEFAULT_CONFIG: PluginConfig = {
   autoIndexOnStartup: true,
   autoIndexOnChange: true,
   defaultSearchMode: 'hybrid',
-  hybridSemanticWeight: 0.85,
+  hybridSemanticWeight: null,
   normalizeNotation: false,
+  skipReferencePassages: false,
   maxResults: 12,
   enableTopSearchPopover: true,
   popoverMinChars: 2,
@@ -33,6 +34,18 @@ export const DEFAULT_CONFIG: PluginConfig = {
   clearQuickSearchOnJump: false,
   uiLanguage: 'auto',
 };
+
+/**
+ * Semantic weight used until the user sets one. In the retrieval benchmark the bundled local models ranked best
+ * with most of the weight on matching words, while API and Ollama models did best with most of it on the vectors.
+ */
+export function defaultHybridWeight(engine: EngineType): number {
+  return engine === 'local-onnx' ? 0.35 : 0.85;
+}
+
+export function effectiveHybridWeight(config: Pick<PluginConfig, 'engine' | 'hybridSemanticWeight'>): number {
+  return config.hybridSemanticWeight ?? defaultHybridWeight(config.engine);
+}
 
 function getPrefRaw(key: keyof PluginConfig): unknown {
   if (typeof Zotero === 'undefined' || !Zotero?.Prefs) {
@@ -50,7 +63,7 @@ function setPrefRaw(key: keyof PluginConfig, value: unknown): void {
   if (typeof Zotero === 'undefined' || !Zotero?.Prefs) return;
   try {
     if (key === 'hybridSemanticWeight') {
-      Zotero.Prefs.set(PREF_BRANCH + key, String(value), true);
+      Zotero.Prefs.set(PREF_BRANCH + key, value === null ? '' : String(value), true);
       return;
     }
     if (typeof DEFAULT_CONFIG[key] === 'number') {
@@ -127,6 +140,7 @@ export function readPluginConfig(): PluginConfig {
     defaultSearchMode,
     hybridSemanticWeight,
     normalizeNotation: Boolean(getPrefRaw('normalizeNotation')),
+    skipReferencePassages: Boolean(getPrefRaw('skipReferencePassages')),
     maxResults: readNumberPref('maxResults', DEFAULT_CONFIG.maxResults, 3, 40),
     enableTopSearchPopover: Boolean(getPrefRaw('enableTopSearchPopover')),
     popoverMinChars: readNumberPref('popoverMinChars', DEFAULT_CONFIG.popoverMinChars, 1, 10),
