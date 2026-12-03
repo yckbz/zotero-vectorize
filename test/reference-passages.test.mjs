@@ -30,6 +30,23 @@ const ELSEVIER_LIST = [
   '[17] A.A. Peterson, J.K. Nørskov, Activity descriptors for CO2 electroreduction to methane, J. Phys. Chem. Lett. 3 (2012) 251–258.',
   '[18] K. Chan, C. Tsai, H.A. Hansen, J.K. Nørskov, Molybdenum sulfides as catalysts for CO2 reduction, ChemCatChem 6 (2014) 1899–1905.',
 ].join(' ');
+// Nature and APS lists with article numbers instead of page ranges, and an AIP endnote list without spaces.
+const ARTICLE_NUMBER_LIST = [
+  '28. Hartwigsen, C., Goedecker, S. & Hutter, J. Relativistic separable dual-space Gaussian pseudopotentials. Phys. Rev. B 58, 3641 (1998).',
+  '29. Ringe, S. et al. Double layer charging driven carbon dioxide adsorption limits electrocatalysis. Nat. Commun. 11, 33 (2020).',
+  '30. Grimme, S., Antony, J., Ehrlich, S. & Krieg, H. A consistent and accurate ab initio parametrization. J. Chem. Phys. 132, 154104 (2010).',
+  '31. Cheng, T., Xiao, H. & Goddard, W. A. Full atomistic reaction mechanism with kinetics for CO reduction. Proc. Natl Acad. Sci. USA 114, 1795 (2017).',
+  '32. Zhang, Y. & Jiang, B. Universal machine learning for the response of atomistic systems. Phys. Rev. B 107, L041104 (2023).',
+].join(' ');
+const AIP_ENDNOTES = '4W. H. Miller,J. Chem. Phys. 61, 1823 (1974). 5W. H. Miller, S. D. Schwartz, and J. W. Tromp,J. Chem. Phys. 79, ' +
+  '4889 (1983). 14O. O. Mesele and W. H. Thompson,J. Chem. Phys. 145, 134107 (2016). 15Y. S. Lin, P. A. Pieniazek, M. Yang, and ' +
+  'J. L. Skinner,J. Chem. Phys. 132, 174505 (2010). 16H. J. Bakker and J. L. Skinner,Chem. Rev. 110, 1498 (2010).';
+const WILEY_LIST = [
+  '47. C. Yang, C. Wu, W. Xie, D. Xie, and P. Hu, “General Reactive Element-Based Machine Learning Potentials,” Nature Catalysis 8 (2025): 891–900.',
+  '48. J. D. Bjerregaard, M. Votsmeier, and H. Grönbeck, “Influence of Aluminium Distribution on Diffusion in Cu-CHA,” Chemical Science 13 (2022): 10238–10250.',
+  '49. Z. Zhang, B. Zandkarimi, and A. N. Alexandrova, “Ensembles of Metastable States Govern Heterogeneous Catalysis,” Accounts of Chemical Research 53 (2020): 447–458.',
+  '50. L. Zhang, J. Han, H. Wang, R. Car, and W. E, “Deep Potential Molecular Dynamics,” Physical Review Letters 120 (2018): 143001.',
+].join(' ');
 const BODY_WITH_CITATIONS =
   'Machine learning potentials have been applied to water at metal interfaces (12, 13). Recently, Smith et al. ' +
   'reported that the free energy barrier of the Volmer step decreases from 1.27 eV to 0.66 eV when K+ cations ' +
@@ -53,6 +70,10 @@ test('Bibliography entries in common Western styles are recognized', () => {
   assert.equal(isBibliographyPassage(ELSEVIER_LIST), true);
   // A page tail that holds a single entry is still part of the list.
   assert.equal(isBibliographyPassage(ACS_LIST.slice(0, 125)), true);
+  // Article numbers without a page range ("58, 3641 (1998)") and Wiley tails ("8 (2025): 891").
+  assert.equal(isBibliographyPassage(ARTICLE_NUMBER_LIST), true);
+  assert.equal(isBibliographyPassage(AIP_ENDNOTES), true);
+  assert.equal(isBibliographyPassage(WILEY_LIST), true);
 });
 
 test('Prose, tables and Chinese text are never treated as a bibliography', () => {
@@ -64,6 +85,20 @@ test('Prose, tables and Chinese text are never treated as a bibliography', () =>
   // Prose that cites a paper inline, even in a short page tail, is not a bibliography.
   assert.equal(isBibliographyPassage('As shown previously (Smith, J.; Chan, A. B. J. Am. Chem. Soc. 2021, 143, 12264), ' +
     'the barrier decreases with cation concentration in alkaline media.'), false);
+  // Prose that cites in journal style, and number tables shaped like article-number or Wiley tails.
+  assert.equal(isBibliographyPassage('The water dissociation barrier agrees with the value in Phys. Rev. Lett. 119, 016801 ' +
+    '(2017) and with Nature 521, 436 (2015), while Cheng et al. reported a lower barrier in 2017. Our 2023 simulations ' +
+    'use 512 water molecules, 3 ns trajectories and the revPBE-D3 functional, as in the earlier 2019 benchmark.'), false);
+  assert.equal(isBibliographyPassage('Table 3. Catalyst batches. A 12, 340 (2019); B 15, 410 (2020); C 18, 520 (2021); ' +
+    'D 21, 610 (2022). Turnover 4 (2020): 118, 5 (2021): 131, 6 (2022): 147, measured at 300 K and pH 13.'), false);
+  // Where the body text ends and an article-number list starts, the passage keeps the body text searchable.
+  assert.equal(isBibliographyPassage('When a strain is applied, the local minimum shifts from the center as shown in ' +
+    'fig. S6, which indicates that asymmetric structures supersede the symmetric one. We use spline interpolation to find ' +
+    'the minimum energy point. REFERENCES AND NOTES ' + ARTICLE_NUMBER_LIST), false);
+  // Endnotes that explain a point in prose stay searchable even inside an article-number list.
+  assert.equal(isBibliographyPassage(AIP_ENDNOTES + ' 22It can be shown that the inertial dynamics give an initial ' +
+    'decay. However, it is more convenient to fit this component as an exponential decay, which does not affect the ' +
+    'values obtained for the reorientation times. ' + AIP_ENDNOTES), false);
   // GB/T 7714 entries have no Latin initials: they stay searchable, as before this rule existed.
   assert.equal(isBibliographyPassage(GBT_CHINESE_LIST), false);
 });
