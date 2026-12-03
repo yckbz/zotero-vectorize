@@ -800,6 +800,15 @@ test('shared passages on the same page stand in for local passages without vecto
   setLocal({ chunkingKey: '' });
   assert.equal(await usesShared('fulltext'), true, 'Passages from before layout tracking cannot either');
 
+  // A partly embedded page may hold the local passage's text only in a passage without a vector.
+  const sibling = ['chunk', rechunked[1], 2, rechunked[3], rechunked[4], rechunked[6] + 1, rechunked[6] + 40,
+    'Diffusion barriers along the tube axis.', null];
+  await replacePublication([firstChunk, rechunked, sibling]);
+  setLocal({ chunkingKey: '1:1024:128:0' });
+  assert.equal(await usesShared('fulltext'), false, 'A stale passage with a vector needs a fully embedded page');
+  setLocal({ vector: null, dim: 0, modelFingerprint: '' });
+  assert.equal(await usesShared('fulltext'), false, 'A passage without a vector needs a fully embedded page');
+
   // A shared passage without a vector adds no semantic signal.
   const unembedded = [...rechunked];
   unembedded[8] = null;

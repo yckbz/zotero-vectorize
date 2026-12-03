@@ -60,9 +60,10 @@ function passagePageKey(chunk: IndexedChunkRecord): string {
  * Whether the shared index can stand in for an item's local passages. A local passage must stay searchable on
  * the same page, including its semantic representation, so local pages missing from a shorter shared index keep
  * the item local. Passages are compared text for text when that comparison means something. A local passage
- * without a vector, or one cut under another passage layout than the shared index, is instead covered by any
- * shared passage with a vector on the same page: different boundaries never match, and such a passage adds no
- * semantic signal the shared page lacks.
+ * without a vector, or one cut under another passage layout than the shared index, is instead covered by the
+ * same page in the shared index when every shared passage on that page has a vector: different boundaries never
+ * match, and the shared page then carries the page text with its semantic representation. A page whose passages
+ * are only partly embedded may hold this passage's text in a passage that semantic search cannot reach.
  */
 function coversLocalPassages(
   local: readonly IndexedChunkRecord[], shared: readonly IndexedChunkRecord[],
@@ -71,13 +72,13 @@ function coversLocalPassages(
   if (!local.length) return true;
 
   const passagesByPage = new Map<string, Map<string, boolean>>();
-  const vectorizedPages = new Set<string>();
+  const partlyEmbeddedPages = new Set<string>();
   for (const chunk of shared) {
     const key = passagePageKey(chunk);
     const passages = passagesByPage.get(key) ?? new Map<string, boolean>();
     passages.set(chunk.text, chunk.vector !== null || passages.get(chunk.text) === true);
     passagesByPage.set(key, passages);
-    if (chunk.vector) vectorizedPages.add(key);
+    if (!chunk.vector) partlyEmbeddedPages.add(key);
   }
   return local.every((chunk) => {
     const key = passagePageKey(chunk);
@@ -85,7 +86,7 @@ function coversLocalPassages(
     if (vectorized !== undefined && (!chunk.vector || vectorized)) return true;
     // Chunks built in memory carry no key and keep the exact comparison.
     const stale = chunk.chunkingKey !== undefined && !hasPassageLayout(chunk.chunkingKey, layout);
-    return (!chunk.vector || stale) && vectorizedPages.has(key);
+    return (!chunk.vector || stale) && passagesByPage.has(key) && !partlyEmbeddedPages.has(key);
   });
 }
 
