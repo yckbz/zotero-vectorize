@@ -779,8 +779,8 @@ test('shared passages on the same page stand in for local passages without vecto
     assert.equal(destination.indexSync.getStatus().phase, 'ready');
   };
   const setLocal = (change) => destination.searchIndex.replaceItemChunks(101, stored.map((chunk) => ({ ...chunk, ...change })));
-  const usesShared = async (mode) => {
-    const { hits } = await destination.search('diffusion', { mode, filterItemIDs: new Set([101]) });
+  const usesShared = async (mode, extra = {}) => {
+    const { hits } = await destination.search('diffusion', { ...extra, mode, filterItemIDs: new Set([101]) });
     assert.deepEqual(hits.map((hit) => [hit.itemID, hit.bestChunk.pageIndex]), [[101, 1]]);
     return Boolean(hits[0].bestChunk.sourceFileHash);
   };
@@ -800,14 +800,16 @@ test('shared passages on the same page stand in for local passages without vecto
   setLocal({ chunkingKey: '' });
   assert.equal(await usesShared('fulltext'), true, 'Passages from before layout tracking cannot either');
 
-  // A partly embedded page may hold the local passage's text only in a passage without a vector.
+  // A publisher that re-chunks while its embedding engine is unavailable publishes partly embedded pages.
   const sibling = ['chunk', rechunked[1], 2, rechunked[3], rechunked[4], rechunked[6] + 1, rechunked[6] + 40,
     'Diffusion barriers along the tube axis.', null];
   await replacePublication([firstChunk, rechunked, sibling]);
   setLocal({ chunkingKey: '1:1024:128:0' });
   assert.equal(await usesShared('fulltext'), false, 'A stale passage with a vector needs a fully embedded page');
   setLocal({ vector: null, dim: 0, modelFingerprint: '' });
-  assert.equal(await usesShared('fulltext'), false, 'A passage without a vector needs a fully embedded page');
+  assert.equal(await usesShared('fulltext'), true, 'A passage without a vector loses nothing on a partly embedded page');
+  assert.equal(await usesShared('hybrid'), true);
+  assert.equal(await usesShared('hybrid', { keywordOnly: true }), true);
 
   // A shared passage without a vector adds no semantic signal.
   const unembedded = [...rechunked];

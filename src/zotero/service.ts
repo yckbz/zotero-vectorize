@@ -59,11 +59,13 @@ function passagePageKey(chunk: IndexedChunkRecord): string {
 /**
  * Whether the shared index can stand in for an item's local passages. A local passage must stay searchable on
  * the same page, including its semantic representation, so local pages missing from a shorter shared index keep
- * the item local. Passages are compared text for text when that comparison means something. A local passage
- * without a vector, or one cut under another passage layout than the shared index, is instead covered by the
- * same page in the shared index when every shared passage on that page has a vector: different boundaries never
- * match, and the shared page then carries the page text with its semantic representation. A page whose passages
- * are only partly embedded may hold this passage's text in a passage that semantic search cannot reach.
+ * the item local. Passages are compared text for text when that comparison means something; different
+ * boundaries never match, so other passages are covered by their page instead.
+ * - A local passage without a vector adds no semantic signal. Any shared passage with a vector on its page covers
+ *   it, even when the page is only partly embedded: the page text stays searchable by its words either way.
+ * - A local passage with a vector, cut under another passage layout than the shared index, needs every shared
+ *   passage on its page to have a vector. On a partly embedded page its text may sit in a passage that semantic
+ *   search cannot reach, while the local item still has its own vectors.
  */
 function coversLocalPassages(
   local: readonly IndexedChunkRecord[], shared: readonly IndexedChunkRecord[],
@@ -72,21 +74,23 @@ function coversLocalPassages(
   if (!local.length) return true;
 
   const passagesByPage = new Map<string, Map<string, boolean>>();
+  const embeddedPages = new Set<string>();
   const partlyEmbeddedPages = new Set<string>();
   for (const chunk of shared) {
     const key = passagePageKey(chunk);
     const passages = passagesByPage.get(key) ?? new Map<string, boolean>();
     passages.set(chunk.text, chunk.vector !== null || passages.get(chunk.text) === true);
     passagesByPage.set(key, passages);
-    if (!chunk.vector) partlyEmbeddedPages.add(key);
+    (chunk.vector ? embeddedPages : partlyEmbeddedPages).add(key);
   }
   return local.every((chunk) => {
     const key = passagePageKey(chunk);
     const vectorized = passagesByPage.get(key)?.get(chunk.text);
     if (vectorized !== undefined && (!chunk.vector || vectorized)) return true;
+    if (!chunk.vector) return embeddedPages.has(key);
     // Chunks built in memory carry no key and keep the exact comparison.
     const stale = chunk.chunkingKey !== undefined && !hasPassageLayout(chunk.chunkingKey, layout);
-    return (!chunk.vector || stale) && passagesByPage.has(key) && !partlyEmbeddedPages.has(key);
+    return stale && embeddedPages.has(key) && !partlyEmbeddedPages.has(key);
   });
 }
 
