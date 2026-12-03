@@ -3,7 +3,7 @@ import type { EmbeddingProfileStats } from '../embedding-profile.ts';
 import { embeddingSettings } from '../embedding-profile.ts';
 import type { VectorizeService } from '../service.ts';
 import { MODEL_PRESETS } from '../../engines/provider.ts';
-import { REPOSITORY_URL, resolveUiLocale } from '../config.ts';
+import { effectiveHybridWeight, REPOSITORY_URL, resolveUiLocale } from '../config.ts';
 import { getStrings } from '../i18n.ts';
 import { el } from './render-utils.ts';
 import { MCP_CLIENT_NAMES, type McpClient } from '../mcp/clients.ts';
@@ -722,17 +722,25 @@ class VectorizePreferencesController {
       type: 'range',
       min: 0,
       max: 1,
-      step: 0.04,
-      value: cfg.hybridSemanticWeight,
+      step: 0.05,
+      value: effectiveHybridWeight(cfg),
       style: 'width:100%;accent-color:#D97757;',
     }) as HTMLInputElement;
-    const weightVal = el(doc, 'span', { className: 'zv-hint', style: 'min-width:36px;text-align:right;' }, [
-      cfg.hybridSemanticWeight.toFixed(2),
-    ]);
+    const weightVal = el(doc, 'span', { className: 'zv-hint', style: 'min-width:36px;text-align:right;white-space:nowrap;' });
+    const weightReset = el(doc, 'button', { type: 'button', className: 'zv-btn' }, [s.prefSemanticWeightReset]);
+    const showWeight = (config: PluginConfig) => {
+      const value = effectiveHybridWeight(config).toFixed(2);
+      weightVal.textContent = config.hybridSemanticWeight === null ? `${value} · ${s.prefSemanticWeightDefault}` : value;
+      weightReset.style.display = config.hybridSemanticWeight === null ? 'none' : '';
+    };
+    showWeight(cfg);
     weightInput.addEventListener('input', () => {
-      const val = Number(weightInput.value);
-      weightVal.textContent = val.toFixed(2);
-      svc.updateConfig({ hybridSemanticWeight: val });
+      showWeight(svc.updateConfig({ hybridSemanticWeight: Number(weightInput.value) }));
+    });
+    weightReset.addEventListener('click', () => {
+      const next = svc.updateConfig({ hybridSemanticWeight: null });
+      weightInput.value = String(effectiveHybridWeight(next));
+      showWeight(next);
     });
 
     const popoverChk = this.checkboxRow(doc, s.prefEnablePopover, cfg.enableTopSearchPopover, (v) =>
@@ -752,8 +760,9 @@ class VectorizePreferencesController {
         this.fieldRow(
           doc,
           s.prefSemanticWeight,
-          el(doc, 'div', { className: 'zv-inline-row' }, [weightInput, weightVal])
+          el(doc, 'div', { className: 'zv-inline-row' }, [weightInput, weightVal, weightReset])
         ),
+        el(doc, 'div', { className: 'zv-hint' }, [s.prefSemanticWeightHint]),
         this.checkboxRow(doc, s.prefNormalizeNotation, cfg.normalizeNotation, (value) =>
           svc.updateConfig({ normalizeNotation: value })
         ),

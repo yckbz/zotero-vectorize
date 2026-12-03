@@ -16,7 +16,7 @@ pref("extensions.zotero-vectorize.maxPdfPages", 64);
 pref("extensions.zotero-vectorize.autoIndexOnStartup", true);
 pref("extensions.zotero-vectorize.autoIndexOnChange", true);
 pref("extensions.zotero-vectorize.defaultSearchMode", "hybrid");
-pref("extensions.zotero-vectorize.hybridSemanticWeight", "0.85");
+pref("extensions.zotero-vectorize.hybridSemanticWeight", "");
 pref("extensions.zotero-vectorize.normalizeNotation", false);
 pref("extensions.zotero-vectorize.skipReferencePassages", false);
 pref("extensions.zotero-vectorize.maxResults", 12);

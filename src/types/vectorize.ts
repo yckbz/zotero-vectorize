@@ -27,7 +27,8 @@ export interface PluginConfig {
   autoIndexOnChange: boolean;
   // Search & UI
   defaultSearchMode: SearchMode;
-  hybridSemanticWeight: number;
+  /** Semantic share of hybrid ranking; null uses the engine's default (see effectiveHybridWeight). */
+  hybridSemanticWeight: number | null;
   normalizeNotation: boolean;
   /** Local search preference; never part of a shared index's settings. */
   skipReferencePassages: boolean;

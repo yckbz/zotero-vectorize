@@ -471,6 +471,21 @@ test('VectorStore, BackgroundIndexer, and VectorizeService incremental lifecycle
     assert.equal(db.prepare("SELECT item_id FROM item_vectors WHERE item_id = 30").get(), undefined);
     db.close();
 
+    // Without a chosen weight, the local engine searches with its own default.
+    const alphas = [];
+    const searchWithAlpha = svc.searchIndex.searchAsync;
+    svc.searchIndex.searchAsync = function (options, signal) {
+      alphas.push(options.hybridAlpha);
+      return searchWithAlpha.call(this, options, signal);
+    };
+    await svc.search('attention');
+    svc.updateConfig({ hybridSemanticWeight: 0.6 });
+    await svc.search('attention');
+    svc.updateConfig({ hybridSemanticWeight: null });
+    await svc.search('attention');
+    assert.deepEqual(alphas, [0.35, 0.6, 0.35]);
+    delete svc.searchIndex.searchAsync;
+
     svc.updateConfig({ hybridSemanticWeight: 0 });
     svc.providerManager.getProvider = async () => { throw new Error('Lexical search called the embedding provider'); };
     const lexicalResult = await svc.search('attention');

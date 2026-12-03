@@ -17,7 +17,7 @@ import { VectorSearchIndex } from '../core/search-engine.ts';
 import { embeddingSettings, resolveEmbeddingProfile, type EmbeddingProfile } from './embedding-profile.ts';
 import { extractItemMetadata, isIndexableRegularItem } from './extractor.ts';
 import { rotateBackups } from '../core/compat-json.ts';
-import { observeConfigChanges, readPluginConfig, writePluginConfig } from './config.ts';
+import { effectiveHybridWeight, observeConfigChanges, readPluginConfig, writePluginConfig } from './config.ts';
 import { VectorStore } from './vector-store.ts';
 import { BackgroundIndexer } from './indexer.ts';
 import { IndexSync } from './index-sync.ts';
@@ -621,7 +621,7 @@ export class VectorizeService {
           topK: options?.topK ?? config.maxResults, filterItemIDs: sharedIDs };
         let remote: SearchResponse | undefined;
         try {
-          if (shared.manifest.engine !== 'ollama' || !clean || options?.keywordOnly || config.hybridSemanticWeight === 0 ||
+          if (shared.manifest.engine !== 'ollama' || !clean || options?.keywordOnly || effectiveHybridWeight(config) === 0 ||
               !shared.index.hasVectors(mode) ||
               (await shared.provider.getModelRevision?.(true)) === shared.manifest.revision) {
             remote = await this.searchIndexWithConfig(clean, sharedOptions, shared.index, config, shared.provider);
@@ -655,7 +655,7 @@ export class VectorizeService {
     query: string, options: SearchOptions | undefined, index: VectorSearchIndex, config: PluginConfig, provider?: EmbeddingProvider
   ): Promise<SearchResponse> {
     const mode = options?.mode ?? config.defaultSearchMode;
-    const alpha = options?.keywordOnly ? 0 : config.hybridSemanticWeight;
+    const alpha = options?.keywordOnly ? 0 : effectiveHybridWeight(config);
     const { vec, fp, engineLabel, errorNote } = query && alpha > 0 && index.hasVectors(mode)
       ? await this.embedQueryCached(query, config, options?.signal, provider)
       : { vec: null, fp: '', engineLabel: 'Lexical', errorNote: undefined };

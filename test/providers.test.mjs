@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
 import { importTs } from './_helper.mjs';
 
 const { OllamaEmbeddingProvider } = await importTs('src/engines/ollama.ts');
@@ -554,7 +555,7 @@ test('LocalOnnxProvider skips model download when customModelDir already has onn
 test('LocalOnnxProvider and DEFAULT_CONFIG default to Xenova/paraphrase-multilingual-MiniLM-L12-v2 and honor preset poolingMode', async () => {
   const { DEFAULT_CONFIG } = await importTs('src/zotero/config.ts');
   assert.equal(DEFAULT_CONFIG.localModelId, 'Xenova/paraphrase-multilingual-MiniLM-L12-v2');
-  assert.equal(DEFAULT_CONFIG.hybridSemanticWeight, 0.85);
+  assert.equal(DEFAULT_CONFIG.hybridSemanticWeight, null);
 
   const initPayloads = [];
   for (const modelId of [undefined, 'onnx-community/gte-multilingual-base', 'Xenova/paraphrase-multilingual-mpnet-base-v2']) {
@@ -723,4 +724,34 @@ test('LocalOnnxProvider launches a packaged module Worker and settles inference 
     if (origWorker === undefined) delete globalThis.Worker;
     else globalThis.Worker = origWorker;
   }
+});
+
+test('The hybrid semantic weight follows the engine until the user sets one', async (t) => {
+  const { DEFAULT_CONFIG, readPluginConfig, writePluginConfig, effectiveHybridWeight } = await importTs('src/zotero/config.ts');
+  const key = 'extensions.zotero-vectorize.hybridSemanticWeight';
+  const prefsJs = await fs.readFile(new URL('../addon/prefs.js', import.meta.url), 'utf8');
+  assert.match(prefsJs, /pref\("extensions\.zotero-vectorize\.hybridSemanticWeight", ""\);/);
+  assert.equal(DEFAULT_CONFIG.hybridSemanticWeight, null);
+
+  const original = globalThis.Zotero;
+  t.after(() => { globalThis.Zotero = original; });
+  const prefs = new Map([[key, '']]);
+  globalThis.Zotero = { Prefs: { get: (name) => prefs.get(name), set: (name, value) => prefs.set(name, value) },
+    logError: (error) => { throw error; } };
+
+  assert.equal(readPluginConfig().hybridSemanticWeight, null);
+  assert.deepEqual(['local-onnx', 'ollama', 'openai'].map((engine) =>
+    effectiveHybridWeight({ engine, hybridSemanticWeight: null })), [0.35, 0.85, 0.85]);
+
+  assert.equal(writePluginConfig({ hybridSemanticWeight: 0.6 }).hybridSemanticWeight, 0.6);
+  assert.equal(prefs.get(key), '0.6');
+  assert.equal(effectiveHybridWeight({ engine: 'openai', hybridSemanticWeight: 0.6 }), 0.6);
+  assert.equal(effectiveHybridWeight({ engine: 'openai', hybridSemanticWeight: 0 }), 0, 'A weight of 0 is a choice');
+
+  assert.equal(writePluginConfig({ hybridSemanticWeight: null }).hybridSemanticWeight, null);
+  assert.equal(prefs.get(key), '');
+  prefs.set(key, 'not a number');
+  assert.equal(readPluginConfig().hybridSemanticWeight, null);
+  prefs.set(key, '1.7');
+  assert.equal(readPluginConfig().hybridSemanticWeight, 1);
 });

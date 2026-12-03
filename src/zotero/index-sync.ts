@@ -2,7 +2,7 @@ import { buildModelFingerprint } from '../core/hash.ts';
 import type { EmbeddingProvider } from '../engines/provider.ts';
 import type { EngineType, IndexProgress, PluginConfig } from '../types/vectorize.ts';
 import type { ZoteroItem } from '../types/zotero.d.ts';
-import { PREF_BRANCH } from './config.ts';
+import { effectiveHybridWeight, PREF_BRANCH } from './config.ts';
 import { embeddingSettings, resolveEmbeddingProfile } from './embedding-profile.ts';
 import {
   extractItemMetadata, isIndexableRegularItem, isSyncContainerItem, SYNC_CONTAINER_ABSTRACT,
@@ -70,7 +70,7 @@ class SyncIssue extends Error {
 
 function publicationSettings(config: PluginConfig): string {
   return JSON.stringify([embeddingSettings(config), config.localMaxSeqLength, config.chunkSize, config.chunkOverlap,
-    config.maxPdfPages, config.defaultSearchMode, config.hybridSemanticWeight, config.normalizeNotation, config.maxResults]);
+    config.maxPdfPages, config.defaultSearchMode, effectiveHybridWeight(config), config.normalizeNotation, config.maxResults]);
 }
 
 export class IndexSync {
@@ -565,7 +565,7 @@ export class IndexSync {
           ...model, dimensions,
           maxSeqLength: config.localMaxSeqLength, chunkSize: config.chunkSize, chunkOverlap: config.chunkOverlap,
           maxPdfPages: config.maxPdfPages, defaultSearchMode: config.defaultSearchMode,
-          hybridSemanticWeight: config.hybridSemanticWeight, normalizeNotation: config.normalizeNotation,
+          hybridSemanticWeight: effectiveHybridWeight(config), normalizeNotation: config.normalizeNotation,
           maxResults: config.maxResults,
         });
         const pdfs = new Map<number, Awaited<ReturnType<VectorStore['getShareableAttachments']>>>();

@@ -577,6 +577,7 @@ test('Zotero publishes a manifest and private-library indexes stay local while a
   assert.doesNotMatch(String(transport.bytes), /GRP00001|Private group spectra|local-secret/);
   await source.indexSync.syncNow();
   assert.equal(transport.uploads, 1);
+  assert.equal(transport.manifest.snapshot.hybridSemanticWeight, 0.35, 'A local publisher shares its default weight');
   source.updateConfig({ hybridSemanticWeight: 0.25 });
   publisher.flags.onReadRevision = () => {
     publisher.flags.onReadRevision = undefined;
@@ -1464,7 +1465,7 @@ test('single-document changes transfer only changed shards and an offline receiv
   assert.equal(added.length, 1);
   assert.deepEqual(transport.partUploads, added.map((part) => part.key));
   assert.ok(unchanged.every(({ key }) => transport.remote.has(key) && !transport.erased.includes(key)));
-  source.updateConfig({ hybridSemanticWeight: 0.35 });
+  source.updateConfig({ hybridSemanticWeight: 0.45 });
   await source.indexSync.syncNow();
   const third = transport.manifest;
   assert.ok(third.snapshot.generation > second.snapshot.generation);
