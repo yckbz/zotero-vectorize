@@ -2342,7 +2342,8 @@ test('a concurrent carrier update cannot be overwritten by a prepared generation
     publisher.carrier.attachmentSyncedHash = digest(bytes);
     return dimensions;
   };
-  source.updateConfig({ hybridSemanticWeight: 0.35 });
+  // Any weight but the local default (0.35) changes the snapshot, so the publisher prepares a new generation.
+  source.updateConfig({ hybridSemanticWeight: 0.45 });
   await source.indexSync.syncNow();
   assert.equal(source.indexSync.getStatus().phase, 'conflict');
   assert.deepEqual(transport.manifest, changedHead);
@@ -2361,7 +2362,8 @@ test('a conflicting remote carrier blocks a new publication before any parts are
   const current = transport.manifest;
   const uploads = transport.partUploads.length;
   transport.remoteHashes.set(publisher.carrier.key, '0'.repeat(32));
-  source.updateConfig({ hybridSemanticWeight: 0.35 });
+  // Any weight but the local default (0.35) changes the snapshot, so the publisher prepares a new generation.
+  source.updateConfig({ hybridSemanticWeight: 0.45 });
   await source.indexSync.syncNow();
   assert.equal(source.indexSync.getStatus().phase, 'conflict');
   assert.deepEqual(transport.manifest, current);
@@ -2458,9 +2460,11 @@ test('committed generation identity survives missing cache data and rejects stal
   await source.startIndexing();
   await source.indexSync.syncNow();
   const older = transport.bytes;
-  source.updateConfig({ hybridSemanticWeight: 0.35 });
+  // Any weight but the local default (0.35) changes the snapshot, so the publisher prepares a new generation.
+  source.updateConfig({ hybridSemanticWeight: 0.45 });
   await source.indexSync.syncNow();
   const latest = transport.manifest;
+  assert.ok(latest.snapshot.generation > JSON.parse(String(older).split('\n')[0]).generation);
   await publisher.shutdown(source);
 
   const receiver = await createDevice('receiver', 100, 'receive');
