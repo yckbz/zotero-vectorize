@@ -8,7 +8,8 @@ import type {
   StoreStats,
 } from '../../types/vectorize.ts';
 import type { VectorizeService } from '../service.ts';
-import { getStrings } from '../i18n.ts';
+import { getStrings, type LocaleStrings } from '../i18n.ts';
+import { pickTopicSuggestions } from '../../core/topic-suggestions.ts';
 import { jumpToSearchHit, selectItemInLibrary } from '../navigation.ts';
 import {
   el,
@@ -16,6 +17,13 @@ import {
   openPluginPreferences,
   renderHighlightedText,
 } from './render-utils.ts';
+
+/** Example queries shown on the empty palette, drawn from the library's recurring topics. */
+const TOPIC_CHIP_COUNT = 3;
+
+function isIndexing(progress: IndexProgress | null): boolean {
+  return progress?.phase === 'scanning' || progress?.phase === 'indexing';
+}
 
 function matchesShortcut(event: KeyboardEvent, spec: string): boolean {
   const parts = (spec || 'Mod+K')
@@ -64,6 +72,11 @@ export class CommandPalette {
   private lastStatus: EngineHealthStatus | null = null;
   private lastStats: Pick<StoreStats, 'indexedItems' | 'indexedChunks'> | null = null;
   private lastProgress: IndexProgress | null = null;
+  private topicChips: string[] = [];
+  /** Whether the chips come from the selected collection rather than the whole library. */
+  private topicChipsFromCollection = false;
+  /** Increases with each topic request, so only the latest one updates the chips. */
+  private topicRequest = 0;
   private unsubProgress: (() => void) | null = null;
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
   private searchAbort: AbortController | null = null;
@@ -118,18 +131,24 @@ export class CommandPalette {
     this.searchError = '';
     this.currentMode = this.service.getSearchConfig().defaultSearchMode;
     this.selectedIndex = 0;
+    this.topicChips = [];
+    this.lastProgress = null;
     this.buildDom();
     this.inputEl?.focus();
     this.inputEl?.select();
 
     this.unsubProgress = this.service.subscribeProgress((p) => {
+      const wasIndexing = isIndexing(this.lastProgress);
       this.lastProgress = p;
+      // Newly indexed items can change the topics of an open palette.
+      if (wasIndexing && !isIndexing(p)) void this.refreshTopics();
       if (!this.query.trim()) {
         this.renderBody();
       }
     });
 
     if (this.query.trim()) void this.runSearch(this.query);
+    void this.refreshTopics();
     const input = this.inputEl;
     const [status, stats] = await Promise.all([
       this.service.getSearchEngineStatus(),
@@ -275,7 +294,11 @@ export class CommandPalette {
     scopeBtn.addEventListener('click', () => {
       this.scopeCollectionOnly = !this.scopeCollectionOnly;
       this.renderControls();
+      // Chips of the other scope would search for topics it may not have.
+      this.topicChips = [];
       if (this.query.trim()) void this.runSearch(this.query);
+      else this.renderBody();
+      void this.refreshTopics();
     });
 
     const indexBtn = el(
@@ -424,6 +447,50 @@ export class CommandPalette {
     });
   }
 
+  /**
+   * Picks new chips from the topics of the items a search would cover now: the selected collection when the
+   * search is limited to it, otherwise the library.
+   */
+  private async refreshTopics(): Promise<void> {
+    const input = this.inputEl;
+    const request = ++this.topicRequest;
+    let topics: string[] = [];
+    let fromCollection = false;
+    try {
+      const scope = this.scopeCollectionOnly ? await getActiveCollectionItemIDs(this.win) : null;
+      fromCollection = scope !== null;
+      topics = await this.service.getTopicSuggestions(scope);
+    } catch (error) {
+      Zotero.logError(error);
+    }
+    if (!this.isOpen || this.inputEl !== input || request !== this.topicRequest) return;
+    this.topicChips = pickTopicSuggestions(topics, TOPIC_CHIP_COUNT);
+    this.topicChipsFromCollection = fromCollection;
+    if (!this.query.trim()) this.renderBody();
+  }
+
+  /** Buttons that search for a few recurring topics, or null when there are none. */
+  private renderTopicChips(doc: Document, s: LocaleStrings): HTMLElement | null {
+    if (!this.topicChips.length) return null;
+    const label = this.topicChipsFromCollection ? s.paletteCollectionTopicsLabel : s.paletteTopicsLabel;
+    const row = el(doc, 'div', {
+      style: 'display:flex;flex-wrap:wrap;align-items:center;gap:6px;justify-content:center;margin-top:6px;',
+    }, [
+      el(doc, 'span', { style: 'font-size:11px;color:var(--zv-ink-muted);' }, [label]),
+    ]);
+    for (const topic of this.topicChips) {
+      const chip = el(doc, 'button', { type: 'button', className: 'zv-extra-page-btn' }, [topic]);
+      chip.addEventListener('click', () => {
+        if (this.inputEl) this.inputEl.value = topic;
+        this.query = topic;
+        void this.runSearch(topic);
+        this.inputEl?.focus();
+      });
+      row.appendChild(chip);
+    }
+    return row;
+  }
+
   private renderBody(): void {
     if (!this.bodyEl) return;
     const doc = this.win.document;
@@ -444,31 +511,17 @@ export class CommandPalette {
           ? `${prog.message} (${prog.processedItems}/${prog.totalItems})`
           : '';
 
-      const samples = ['注意力机制稀疏化', 'causal inference counterfactual', '模型压缩量化'];
-      const chipRow = el(doc, 'div', {
-        style: 'display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin-top:6px;',
-      });
-      for (const sample of samples) {
-        const chip = el(doc, 'button', { type: 'button', className: 'zv-extra-page-btn' }, [sample]);
-        chip.addEventListener('click', () => {
-          if (this.inputEl) this.inputEl.value = sample;
-          this.query = sample;
-          void this.runSearch(sample);
-          this.inputEl?.focus();
-        });
-        chipRow.appendChild(chip);
-      }
-
       this.bodyEl.appendChild(
         el(doc, 'div', { className: 'zv-empty' }, [
           el(doc, 'div', { className: 'zv-empty-title' }, [s.paletteTitle]),
           el(doc, 'div', { className: 'zv-empty-desc' }, [s.paletteEmptyHint]),
           summaryText ? el(doc, 'div', { className: 'zv-diag' }, [summaryText]) : null,
           progressLine ? el(doc, 'div', { className: 'zv-badge zv-badge-cross' }, [progressLine]) : null,
-          chipRow,
+          this.renderTopicChips(doc, s),
         ])
       );
-      if (this.footerDiagEl) this.footerDiagEl.textContent = summaryText;
+      // The summary is already shown above; the footer only reports on searches.
+      if (this.footerDiagEl) this.footerDiagEl.textContent = '';
       return;
     }
 

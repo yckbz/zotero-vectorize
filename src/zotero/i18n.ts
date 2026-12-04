@@ -82,6 +82,8 @@ export type LocaleStrings = {
   palettePlaceholder: string;
   paletteTitle: string;
   paletteEmptyHint: string;
+  paletteTopicsLabel: string;
+  paletteCollectionTopicsLabel: string;
   footerNavigateHint: string;
   footerIdleHint: string;
   jumpToPdf: string;
@@ -249,7 +251,9 @@ const ZH_CN: LocaleStrings = {
   clearIndex: '清空向量库',
   palettePlaceholder: '输入中文概念、模糊印象或英文关键词，搜索标题、摘要与 PDF 原文段落…',
   paletteTitle: '语义检索命令面板',
-  paletteEmptyHint: '支持跨语言搜索（如输入「注意力机制稀疏化」定位英文论文具体页码）',
+  paletteEmptyHint: '支持跨语言搜索：用中文描述也能定位英文论文的具体页码',
+  paletteTopicsLabel: '库中常见话题：',
+  paletteCollectionTopicsLabel: '此分类常见话题：',
   footerNavigateHint: '↑↓ 选择 · Enter 跳转 PDF 页码 · Tab 切换模式 · Esc 关闭',
   footerIdleHint: '↓ 选择语义候选 · Enter 原生检索 · ⌘K 命令面板 · Esc 关闭',
   jumpToPdf: '跳转到 PDF 页面',
@@ -433,6 +437,8 @@ const EN_US: LocaleStrings = {
   palettePlaceholder: 'Describe a concept in Chinese or English, fuzzy title, or PDF passage…',
   paletteTitle: 'Semantic Search Command Palette',
   paletteEmptyHint: 'Cross-lingual & fuzzy recall enabled — jump directly to exact PDF pages',
+  paletteTopicsLabel: 'Common topics:',
+  paletteCollectionTopicsLabel: 'Common topics in this collection:',
   footerNavigateHint: '↑↓ Select · Enter Jump to PDF · Tab Mode · Esc Close',
   footerIdleHint: '↓ Select candidate · Enter Native search · ⌘K Palette · Esc Close',
   jumpToPdf: 'Jump to PDF Page',

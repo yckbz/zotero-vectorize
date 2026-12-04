@@ -14,6 +14,7 @@ import { OllamaEmbeddingProvider } from '../engines/ollama.ts';
 import { ProviderManager } from '../engines/factory.ts';
 import type { EmbeddingProvider } from '../engines/provider.ts';
 import { VectorSearchIndex } from '../core/search-engine.ts';
+import { extractTopicSuggestionsAsync, type TopicSourceItem } from '../core/topic-suggestions.ts';
 import { embeddingSettings, resolveEmbeddingProfile, type EmbeddingProfile } from './embedding-profile.ts';
 import { extractItemMetadata, isIndexableRegularItem } from './extractor.ts';
 import { rotateBackups } from '../core/compat-json.ts';
@@ -106,6 +107,11 @@ export class VectorizeService {
   private stopConfigObserver: (() => void) | null = null;
   private queryVectorCache = new Map<string, { fp: string; vec: Float32Array }>();
   private indexUpdateListeners = new Set<() => void>();
+  /** Counts index changes; library topics computed at an older revision are out of date. */
+  private topicRevision = 0;
+  /** Library topics, computed on first use after each index change, and the computation in progress. */
+  private libraryTopics: { revision: number; topics: string[] } | null = null;
+  private libraryTopicsTask: { revision: number; topics: Promise<string[]> } | null = null;
   private initialized = false;
   private shuttingDown = false;
   private maintenance = Promise.resolve();
@@ -162,6 +168,7 @@ export class VectorizeService {
   }
 
   private notifyIndexUpdated(): void {
+    this.topicRevision++;
     for (const cb of this.indexUpdateListeners) {
       try {
         cb();
@@ -269,6 +276,9 @@ export class VectorizeService {
     await this.store.close();
     this.searchIndex.clear();
     this.queryVectorCache.clear();
+    this.topicRevision++;
+    this.libraryTopics = null;
+    this.libraryTopicsTask = null;
     this.initialized = false;
     this.initPromise = null;
   }
@@ -761,6 +771,43 @@ export class VectorizeService {
     // The summary includes searchable PDF passages even when the default mode is metadata-only.
     const mode = shared.manifest.defaultSearchMode === 'fulltext' ? 'fulltext' : 'hybrid';
     return this.selectSearchSources(shared, mode).coverage;
+  }
+
+  /**
+   * Recurring topics of the searchable items, local and shared alike, used as example queries. With `scope`,
+   * only those items count, as in a search limited to a collection. Topics are computed in time slices over a
+   * snapshot of the index. Library topics are cached until the index changes and concurrent requests share one
+   * computation; scoped topics cover a collection and are computed each time.
+   */
+  async getTopicSuggestions(scope?: ReadonlySet<number> | null): Promise<string[]> {
+    await this.init();
+    await this.indexReadBarrier;
+    if (scope) return extractTopicSuggestionsAsync(this.topicSourceItems(scope));
+
+    const revision = this.topicRevision;
+    if (this.libraryTopics?.revision === revision) return this.libraryTopics.topics;
+    if (this.libraryTopicsTask?.revision !== revision) {
+      const topics = extractTopicSuggestionsAsync(this.topicSourceItems(null)).then((result) => {
+        // An index change during the computation leaves the result uncached.
+        if (revision === this.topicRevision) this.libraryTopics = { revision, topics: result };
+        return result;
+      });
+      const task = { revision, topics };
+      this.libraryTopicsTask = task;
+      const settle = () => {
+        if (this.libraryTopicsTask === task) this.libraryTopicsTask = null;
+      };
+      topics.then(settle, settle);
+    }
+    return this.libraryTopicsTask!.topics;
+  }
+
+  /** One record per item, local or shared, optionally limited to `scope`. */
+  private topicSourceItems(scope: ReadonlySet<number> | null): TopicSourceItem[] {
+    const items = new Map<number, TopicSourceItem>();
+    for (const item of this.indexSync.active?.index.getAllItems() ?? []) items.set(item.itemID, item);
+    for (const item of this.searchIndex.getAllItems()) items.set(item.itemID, item);
+    return [...items].filter(([itemID]) => !scope || scope.has(itemID)).map(([, item]) => item);
   }
 
   async exportCompatJsonToFolder(folderPath: string, profileID?: string): Promise<{ items: number; chunks: number; files: string[] }> {
