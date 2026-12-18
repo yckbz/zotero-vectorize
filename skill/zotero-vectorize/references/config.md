@@ -1,60 +1,88 @@
 # Configuration
 
-## Required inputs
+## Paths
 
-The skill needs four paths:
+Each path is taken from the first source that sets it: the flag, the environment variable, Zotero's own settings (from the most recently used Zotero profile), then the default.
 
-- Zotero data directory
-- Zotero SQLite database
-- Zotero attachment storage directory
-- Vector store output directory
+| Path | Flag | Environment variable | Default |
+|---|---|---|---|
+| Zotero data directory | `--data-dir` | `ZOTERO_DATA_DIR` | Zotero's custom data directory setting, else `~/Zotero` |
+| Zotero database | `--db` | `ZOTERO_DB` | `<data-dir>/zotero.sqlite` |
+| Attachment storage | `--storage-dir` | `ZOTERO_STORAGE` | `<data-dir>/storage` |
+| Base directory of linked files with relative paths | `--linked-attachment-base` | `ZOTERO_LINKED_ATTACHMENT_BASE` | Zotero's "Linked Attachment Base Directory" setting |
+| Vector store | `--output-dir` | `ZOTERO_VECTORS_DIR` | `./zotero-vectors` (relative to the current folder) |
 
-## Environment variables
+`--snapshot-db <file>` reads an existing snapshot instead of taking a new one.
 
-Use these when you want persistent configuration without repeating CLI flags:
+## Embedding model
 
-- `ZOTERO_DATA_DIR`
-- `ZOTERO_DB`
-- `ZOTERO_STORAGE`
-- `ZOTERO_VECTORS_DIR`
+| What | Flag | Environment variable | Default |
+|---|---|---|---|
+| Model id | `--model` | | the store's model, else `Xenova/paraphrase-multilingual-MiniLM-L12-v2` |
+| Model folder (used alone, never downloaded into) | `--model-dir` | `ZOTERO_VECTORIZE_MODEL_DIR` | |
+| Skill's model cache | | `ZOTERO_VECTORIZE_MODEL_CACHE` | `~/.cache/zotero-vectorize/models` (`$XDG_CACHE_HOME` if set); Windows `%LOCALAPPDATA%\zotero-vectorize\models` |
+| Never download | `--offline` | `ZOTERO_VECTORIZE_OFFLINE=1` or `HF_HUB_OFFLINE=1` | downloads allowed in build and update scripts |
+| Download host tried first | `--mirror huggingface` or `hf-mirror` | `HF_ENDPOINT` (tried before both) | `huggingface`, falling back to `hf-mirror` |
 
-Scripts also accept explicit flags:
+Without `--model-dir`, the model is looked for in this order:
 
-- `--data-dir`
-- `--db`
-- `--storage-dir`
-- `--output-dir`
+1. the plugin's copy, `<data-dir>/zotero-vectorize/models/<model id with / replaced by -->`, read only;
+2. the skill's cache;
+3. a download into the skill's cache (build and update scripts only; search falls back to keyword matching).
 
-Flags override environment variables.
+A model folder needs `tokenizer.json` and one of `model_quantized.onnx`, `onnx/model_quantized.onnx`, `model.onnx` or `onnx/model.onnx`. The files are downloaded with a 30-second stall timeout, kept under temporary names until the model loads, and then moved into place.
+
+The plugin's models (`download_model.py --list`):
+
+| Model | Dimensions | Size | Notes |
+|---|---|---|---|
+| `Xenova/paraphrase-multilingual-MiniLM-L12-v2` | 384 | ~113 MB | default; Chinese and English, cross-lingual |
+| `onnx-community/gte-multilingual-base` | 768 | ~325 MB | stronger, longer passages |
+| `Xenova/paraphrase-multilingual-mpnet-base-v2` | 768 | ~266 MB | sentence and abstract semantics |
+| `Xenova/multilingual-e5-small` | 384 | ~113 MB | may favor same-language results |
+| `Xenova/bge-small-zh-v1.5` | 512 | ~25 MB | Chinese |
+| `Xenova/all-MiniLM-L6-v2` | 384 | ~23 MB | English only, fast |
+
+## Index settings
+
+The defaults and ranges are the plugin's. A store records the settings it was built with, and updates keep using them, so flags are only needed to build with other settings.
+
+| Setting | Flag | Default | Range | Plugin setting |
+|---|---|---|---|---|
+| Tokens per text | `--max-seq-length` | 512 | 64-512 | hidden preference `localMaxSeqLength` |
+| Characters per passage | `--chunk-size` | 1024 | 180-2000 | Chunk Size (chars) |
+| Characters shared by neighbouring passages | `--chunk-overlap` | 128 | 0-600 | Chunk Overlap (chars) |
+| Pages read per PDF | `--max-pdf-pages` | 64 | 0-1000 (0: all) | Max PDF Pages per File |
+
+- A different model or token limit cannot be mixed into an existing store: updates stop with a blocker, and a build starts the store over (the previous files remain as backups).
+- A different passage layout on an update re-reads every PDF with the new layout.
+- Batch sizes are fixed (metadata one item at a time, passages eight at a time) because the quantized model's output depends slightly on batch composition; this keeps vectors identical in kind to the plugin's. The 1.x flags `--batch-size`, `--metadata-batch-size` and `--fulltext-batch-size` are accepted and ignored.
+
+## Search settings
+
+`search_papers.py` uses the plugin's defaults: hybrid ranking with semantic weight 0.35 for local models, eight papers, two passages per paper. Three flags correspond to the plugin's search settings:
+
+| Flag | Plugin setting |
+|---|---|
+| `--semantic-weight 0..1` | Semantic Weight |
+| `--normalize-notation` | Match plain digits to superscript and subscript digits |
+| `--skip-reference-passages` | Skip reference lists in full-text search |
 
 ## Output layout
 
-Default output directory: `<cwd>/zotero-vectors`
+```text
+<store-dir>/
+  metadata_vectors.json         one entry per Zotero item
+  fulltext_vectors.json         one entry per PDF passage
+  vector_store_metadata.json    model, counts and the skill's update state
+  README.md                     summary of the store, rewritten on every update
+  *.json.bak.1, *.json.bak.2    the two previous versions of each file
+  snapshots/                    the last two database snapshots
+  .zotero-vectorize.lock        locked while a build or update runs, so two cannot run at once
+```
 
-Files:
+The JSON files and `README.md` contain no paths of the machine that wrote them, so the store can be moved or shared. Leave `snapshots/` out when sharing: it holds copies of the whole Zotero database.
 
-- `metadata_vectors.json`
-- `fulltext_vectors.json`
-- `vector_store_metadata.json`
-- `README.md`
-- `snapshots/` (SQLite snapshots)
-- `*.bak_YYYYMMDD_HHMMSS` backups
+## Dependencies
 
-## Embedding defaults
-
-- Model: `paraphrase-multilingual-MiniLM-L12-v2`
-- Metadata batch size: `50`
-- Fulltext batch size: `32`
-- Chunk size: `800` words
-- Chunk overlap: `100` words
-
-## Dependency expectations
-
-Python packages:
-
-- `sentence-transformers`
-- `torch`
-- `PyMuPDF`
-- `numpy`
-
-Install in a virtual environment when possible.
+Python 3.10 or later, and `requirements.txt`: `numpy`, `regex`, `onnxruntime` (the model), `pymupdf` (PDF text). No PyTorch is needed. Install into a virtual environment when possible.
