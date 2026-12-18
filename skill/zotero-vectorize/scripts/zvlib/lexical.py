@@ -57,20 +57,36 @@ def should_fold_digits(query: str, enabled: bool = False) -> bool:
     return enabled and bool(_ASCII_DIGIT.search(query)) and not _SCRIPT_DIGIT.search(query)
 
 
+# Per-word results are cached: a library repeats the same words millions of times, and preparing every passage
+# for keyword matching is most of the work of a search.
+_CACHE_LIMIT = 500_000
+_lowered_words: dict[str, str] = {}
+_word_tokens: dict[str, tuple[str, ...]] = {}
+
+
+def _lower_word(token: str) -> str:
+    # Short acronyms and letter/number identifiers retain their spelling.
+    if _ACRONYM.match(token) or (_LATIN.search(token) and _ANY_DIGIT.search(token)):
+        return token
+    lowered = token.lower()
+    # Keep every search offset valid in the original snippet.
+    return lowered if len(lowered) == len(token) else token
+
+
+def _lower_match(match: "regex.Match[str]") -> str:
+    token = match.group(0)
+    lowered = _lowered_words.get(token)
+    if lowered is None:
+        lowered = _lower_word(token)
+        if len(_lowered_words) < _CACHE_LIMIT:
+            _lowered_words[token] = lowered
+    return lowered
+
+
 def _lexical_text(text: str, fold_digits: bool) -> str:
     if fold_digits:
         text = _SCRIPT_DIGIT.sub(lambda m: str(_SCRIPT_DIGITS.index(m.group(0)) % 10), text)
-
-    def lower(match: "regex.Match[str]") -> str:
-        token = match.group(0)
-        # Short acronyms and letter/number identifiers retain their spelling.
-        if _ACRONYM.match(token) or (_LATIN.search(token) and _ANY_DIGIT.search(token)):
-            return token
-        lowered = token.lower()
-        # Keep every search offset valid in the original snippet.
-        return lowered if len(lowered) == len(token) else token
-
-    return _WORD_PART.sub(lower, text)
+    return _WORD_PART.sub(_lower_match, text)
 
 
 def _light_stem_en(word: str) -> str:
@@ -91,19 +107,26 @@ def has_cjk(text: str) -> bool:
     return bool(_CJK.search(text))
 
 
+def _latin_word_tokens(word: str) -> tuple[str, ...]:
+    if (len(word) == 1 and not _ANY_DIGIT.search(word)) or word in EN_STOPWORDS:
+        return ()
+    if not _LOWER_WORD.match(word):
+        return (word,)
+    stemmed = _light_stem_en(word)
+    return (word, stemmed) if stemmed != word and len(stemmed) >= 3 else (word,)
+
+
 def _tokenize(text: str) -> list[str]:
     tokens: list[str] = []
 
     # Latin and alphanumeric tokens.
     for word in _LATIN_TOKEN.findall(text):
-        if (len(word) == 1 and not _ANY_DIGIT.search(word)) or word in EN_STOPWORDS:
-            continue
-        tokens.append(word)
-        if not _LOWER_WORD.match(word):
-            continue
-        stemmed = _light_stem_en(word)
-        if stemmed != word and len(stemmed) >= 3:
-            tokens.append(stemmed)
+        found = _word_tokens.get(word)
+        if found is None:
+            found = _latin_word_tokens(word)
+            if len(_word_tokens) < _CACHE_LIMIT:
+                _word_tokens[word] = found
+        tokens.extend(found)
 
     # CJK tokens: standalone single characters (except particles) or 2-3 character grams without filler noise.
     for run in _CJK_RUN.findall(text):
