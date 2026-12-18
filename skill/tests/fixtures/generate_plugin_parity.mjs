@@ -20,6 +20,8 @@ const references = await importTs('src/core/reference-passages.ts');
 const { VectorSearchIndex } = await importTs('src/core/search-engine.ts');
 const provider = await importTs('src/engines/provider.ts');
 const compat = await importTs('src/core/compat-json.ts');
+const { loadTokenizerFromJson } = await importTs('src/core/tokenizer.ts');
+const { resolveEmbeddingProfile } = await importTs('src/zotero/embedding-profile.ts');
 
 // mulberry32: small deterministic PRNG.
 let seed = 0x5eed1234;
@@ -305,6 +307,97 @@ for (const model of ['Xenova/multilingual-e5-small', 'Xenova/bge-small-zh-v1.5',
   }
 }
 
+// --- Tokenizers ------------------------------------------------------------------------------------------------
+// Small tokenizer.json files that reach every model type and normalizer the plugin reads.
+const WORDPIECE_VOCAB = ['[PAD]', '[UNK]', '[CLS]', '[SEP]', 'the', 'model', 'surface', 'energy', 'cat', '##aly', '##st',
+  '##s', 'un', '##know', '##n', 'resume', 'cafe', '.', ',', '(', ')', '-', '中', '文', '学', 'a', '##b', '##c', 'h2o', '##2'];
+const BPE_VOCAB = {};
+const BPE_MERGES = [];
+{
+  const bytes = [];
+  for (let i = 33; i <= 126; i++) bytes.push(String.fromCharCode(i));
+  for (let i = 161; i <= 172; i++) bytes.push(String.fromCharCode(i));
+  for (let i = 174; i <= 255; i++) bytes.push(String.fromCharCode(i));
+  for (let i = 256; i < 324; i++) bytes.push(String.fromCharCode(i));
+  ['<s>', '<pad>', '</s>', '<unk>', ...bytes].forEach((token, index) => { BPE_VOCAB[token] = index; });
+  for (const [a, b] of [['t', 'h'], ['th', 'e'], ['Ġ', 'm'], ['Ġm', 'o'], ['Ġmo', 'd'], ['e', 'l'], ['Ġmod', 'el'], ['Ġ', 'the'],
+    ['e', 'r'], ['g', 'y'], ['er', 'gy'], ['Ġ', 'e'], ['Ġe', 'n'], ['Ġen', 'ergy'], ['ä', '¸'], ['å', 'Ń']]) {
+    BPE_MERGES.push(`${a} ${b}`);
+    BPE_VOCAB[a + b] ??= Object.keys(BPE_VOCAB).length;
+  }
+}
+const UNIGRAM_VOCAB = [['<s>', 0], ['<pad>', 0], ['</s>', 0], ['<unk>', 0], ['▁', -2], ['▁the', -3], ['▁model', -6],
+  ['▁mod', -7], ['el', -5], ['e', -4], ['l', -4], ['m', -4], ['o', -4], ['d', -4], ['s', -3.5], ['▁surface', -8],
+  ['▁energ', -8], ['y', -4], ['▁cat', -6], ['aly', -7], ['st', -5], ['▁中文', -9], ['中', -6], ['文', -6],
+  ['▁x', -5], ['x', -5], ['▁H', -6], ['2', -5], ['O', -6], ['▁(', -4], [')', -4], ['▁-', -4], [',', -3],
+  ['.', -3], ['▁fi', -6], ['fi', -6], ['▁caf', -8], ['é', -6], ['▁resume', -7], ['bad', null]];
+const TOKENIZER_CONFIGS = {
+  wordpiece: {
+    normalizer: { type: 'BertNormalizer', clean_text: true, handle_chinese_chars: true, strip_accents: null, lowercase: true },
+    pre_tokenizer: { type: 'BertPreTokenizer' },
+    post_processor: { type: 'TemplateProcessing', special_tokens: { '[CLS]': { id: '[CLS]', ids: [2] }, '[SEP]': { id: '[SEP]', ids: [3] } } },
+    model: { type: 'WordPiece', unk_token: '[UNK]', continuing_subword_prefix: '##', max_input_chars_per_word: 12,
+      vocab: Object.fromEntries(WORDPIECE_VOCAB.map((token, index) => [token, index])) },
+  },
+  bpe_byte_level: {
+    normalizer: null,
+    pre_tokenizer: { type: 'ByteLevel', add_prefix_space: false, trim_offsets: true },
+    post_processor: { type: 'RobertaProcessing', sep: ['</s>', 2], cls: ['<s>', 0] },
+    model: { type: 'BPE', vocab: BPE_VOCAB, merges: BPE_MERGES },
+  },
+  bpe_plain: {
+    normalizer: { type: 'Sequence', normalizers: [{ type: 'NFD' }, { type: 'Lowercase' }, { type: 'StripAccents' }] },
+    pre_tokenizer: { type: 'Whitespace' },
+    model: { type: 'BPE', vocab: { '[UNK]': 0, '[CLS]': 1, '[SEP]': 2, t: 3, h: 4, e: 5, th: 6, the: 7, m: 8, o: 9, d: 10, l: 11,
+      mo: 12, mod: 13, model: 14, el: 15, c: 16, a: 17, f: 18, caf: 19, cafe: 20, ca: 21 },
+    merges: [['t', 'h'], ['th', 'e'], ['m', 'o'], ['mo', 'd'], ['e', 'l'], ['mod', 'el'], ['c', 'a'], ['ca', 'f'], ['caf', 'e']] },
+  },
+  unigram: {
+    normalizer: { type: 'Sequence', normalizers: [
+      { type: 'Replace', pattern: { String: '``' }, content: '"' },
+      { type: 'Replace', pattern: { Regex: ' {2,}' }, content: ' ' },
+      { type: 'Replace', pattern: { Regex: '(\\d)x(\\d)' }, content: '$1 x $2' },
+      { type: 'NFKC' }] },
+    pre_tokenizer: { type: 'Metaspace', replacement: '▁', prepend_scheme: 'never' },
+    post_processor: { type: 'TemplateProcessing', special_tokens: { '<s>': { id: '<s>', ids: [0] }, '</s>': { id: '</s>', ids: [2] } } },
+    added_tokens: [{ id: 41, content: '<mask>', special: true }, { id: 'bad', content: '<bad>' }],
+    model: { type: 'Unigram', unk_id: 3, vocab: UNIGRAM_VOCAB },
+  },
+  unigram_inferred_metaspace: {
+    model: { vocab: UNIGRAM_VOCAB },
+  },
+};
+const TOKENIZER_TEXTS = [
+  'The model surface energy catalysts.', 'Unknown résumé CAFÉ café', '中文学习 中 文', 'H2O (x-ray), h2o.', '  the   model  ',
+  'catalyst-catalysts,(the)', 'abc abcbcb ab', 'supercalifragilistic word', '\u0001control\u007f chars\uFFFD', '',
+  ' \t\n ', 'emoji 😀 test', '``quoted`` 3x4 grid', 'ﬁ ligature ｆｕｌｌ', 'the the the the the the the the the the',
+  englishSentence(10, 30), chineseSentence(10, 30), `${englishSentence()} ${chineseSentence()}`,
+];
+const tokenizers = Object.entries(TOKENIZER_CONFIGS).map(([name, config]) => {
+  const tokenizer = loadTokenizerFromJson(JSON.stringify(config));
+  return {
+    name, config,
+    cases: TOKENIZER_TEXTS.flatMap((text) => [8, 12, 512].map((maxLength) => ({
+      text, max_length: maxLength, expected: tokenizer.encodeSingle(text, maxLength),
+    }))),
+    batch: (() => {
+      const encoded = tokenizer.encodeBatch(TOKENIZER_TEXTS.slice(0, 4), 16);
+      return { texts: TOKENIZER_TEXTS.slice(0, 4), max_length: 16, seq_length: encoded.seqLength,
+        input_ids: Array.from(encoded.inputIds, Number), attention_mask: Array.from(encoded.attentionMask, Number) };
+    })(),
+  };
+});
+
+const profiles = [];
+for (const [model, maxSeqLength, revision] of [['Xenova/paraphrase-multilingual-MiniLM-L12-v2', 512, 'a:b'],
+  ['Xenova/bge-small-zh-v1.5', 256, '0123456789abcdef0123456789abcdef:fedcba9876543210fedcba9876543210'], ['model/中文', 64, 'x']]) {
+  const profile = await resolveEmbeddingProfile(
+    { engine: 'local-onnx', localModelId: model, localModelDir: '/anywhere', localMaxSeqLength: maxSeqLength },
+    { engine: 'local-onnx', model, getModelRevision: async () => revision },
+  );
+  profiles.push({ model, max_seq_length: maxSeqLength, revision, expected: profile.id });
+}
+
 // --- A small index exported by the plugin -------------------------------------------------------------------------
 const exported = compat.serializeVectorStoreJson({
   items: items.slice(0, 3).map((item) => ({ ...item, vector: new Float32Array(item.vector ?? vector()), dim: DIM })),
@@ -330,7 +423,7 @@ const fixture = {
     })),
   },
   normalize, snippets, chunking, metadata, fnv, fingerprints, reference_passages: referencePassages,
-  tokenize, lexical_scores: lexicalScores, search: { items, chunks, searches, similar }, formatting,
+  tokenize, lexical_scores: lexicalScores, search: { items, chunks, searches, similar }, formatting, tokenizers, profiles,
   compat_export: exported,
 };
 await fs.writeFile(OUT, JSON.stringify(fixture) + '\n');

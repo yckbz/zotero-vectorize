@@ -8,7 +8,8 @@ import numpy as np
 
 from _support import plugin_parity
 
-from zvlib import chunker, hashing, lexical, reference_passages, search
+from zvlib import chunker, embedding, hashing, lexical, reference_passages, search
+from zvlib.tokenizer import Tokenizer
 
 
 class ChunkerParityTest(unittest.TestCase):
@@ -141,6 +142,42 @@ class SearchParityTest(unittest.TestCase):
             self.assertEqual([item.item_key for item, _ in found], [e["item_key"] for e in case["expected"]])
             for (_, score), want in zip(found, case["expected"]):
                 self.assertAlmostEqual(score, want["score"], places=5)
+
+
+class EmbeddingParityTest(unittest.TestCase):
+    def test_model_presets(self) -> None:
+        expected = {p["id"]: p for p in plugin_parity()["constants"]["model_presets"]}
+        self.assertEqual(set(embedding.MODEL_PRESETS), set(expected))
+        for model_id, preset in embedding.MODEL_PRESETS.items():
+            want = expected[model_id]
+            self.assertEqual(
+                (preset.dimensions, preset.onnx_file, preset.pooling, preset.max_seq_length),
+                (want["dimensions"], want["onnx_file"], want["pooling"], want["max_seq_length"]),
+            )
+
+    def test_format_text_for_model(self) -> None:
+        for case in plugin_parity()["formatting"]:
+            self.assertEqual(
+                embedding.format_text_for_model(case["text"], case["role"], case["model"]), case["expected"], case,
+            )
+
+    def test_tokenizers(self) -> None:
+        for fixture in plugin_parity()["tokenizers"]:
+            tokenizer = Tokenizer(fixture["config"])
+            for case in fixture["cases"]:
+                with self.subTest(tokenizer=fixture["name"], text=case["text"], max_length=case["max_length"]):
+                    self.assertEqual(tokenizer.encode(case["text"], case["max_length"]), case["expected"])
+            batch = fixture["batch"]
+            input_ids, attention = tokenizer.encode_batch(batch["texts"], batch["max_length"])
+            self.assertEqual(input_ids.shape, (len(batch["texts"]), batch["seq_length"]))
+            self.assertEqual(input_ids.ravel().tolist(), batch["input_ids"])
+            self.assertEqual(attention.ravel().tolist(), batch["attention_mask"])
+
+    def test_embedding_profile_id(self) -> None:
+        for case in plugin_parity()["profiles"]:
+            self.assertEqual(
+                embedding.embedding_profile_id(case["model"], case["max_seq_length"], case["revision"]), case["expected"],
+            )
 
 
 if __name__ == "__main__":
