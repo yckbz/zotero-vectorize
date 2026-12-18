@@ -13,6 +13,8 @@ from pathlib import Path
 from typing import Callable, Iterator, NoReturn
 
 from .embedding import (
+    DEFAULT_MAX_SEQ_LENGTH,
+    ENGINE,
     MIRRORS,
     ModelNotAvailable,
     OnnxEmbedder,
@@ -21,7 +23,7 @@ from .embedding import (
 )
 from .pdf import MissingDependency
 from .store import LegacyStoreError, StoreError, VectorStore
-from .sync import Settings, stderr_log
+from .sync import Settings, infer_max_seq_length, stderr_log
 from .zotero_db import LibrarySnapshot, ZoteroError, ZoteroPaths, ZoteroReader, resolve_zotero_paths, snapshot_database
 
 EXIT_ERROR = 1
@@ -233,3 +235,47 @@ def load_embedder(settings: Settings, args: argparse.Namespace, paths: ZoteroPat
     stderr_log(f"Model {settings.model_id} from {source.get(resolved.source, resolved.source)}")
     return OnnxEmbedder(settings.model_id, resolved.files, settings.max_seq_length)
 
+
+# --- Searching ---------------------------------------------------------------------------------------------------
+
+def load_search_store(directory: Path) -> VectorStore:
+    store, legacy = load_store(directory)
+    if legacy:
+        raise UserError("The store was written by zotero-vectorize skill 1.x. Rebuild it with "
+                        "build_metadata_vectors.py and build_fulltext_vectors.py.")
+    if store.is_empty():
+        raise UserError(f"No vectors in {directory}. Build the store first (build_metadata_vectors.py), "
+                        "or pass --output-dir.")
+    return store
+
+
+def load_query_embedder(store: VectorStore, args: argparse.Namespace) -> tuple[OnnxEmbedder | None, list[str]]:
+    """The model that embedded the store, to embed queries with, or None and the reason semantic search is off.
+
+    Nothing is downloaded: a missing model makes the search fall back to keyword matching.
+    """
+    if store.engine != ENGINE:
+        return None, [f"The store was embedded with {store.engine or 'an unknown engine'} / {store.model}, which "
+                      "the skill cannot run; results use keyword matching only."]
+    paths = resolve_zotero_paths(data_dir=getattr(args, "data_dir", None))
+    try:
+        resolved = resolve_model(store.model, model_dir=args.model_dir, zotero_data_dir=paths.data_dir,
+                                 allow_download=False)
+        revision = files_revision(resolved.files)
+        if store.has_skill_state:
+            max_seq_length = int(store.skill.get("max_seq_length") or DEFAULT_MAX_SEQ_LENGTH)
+        else:  # a plugin export records its token limit only inside the embedding profile id
+            max_seq_length = infer_max_seq_length(store.model, revision, store.header.get("embedding_profile_id")) \
+                or DEFAULT_MAX_SEQ_LENGTH
+        embedder = OnnxEmbedder(store.model, resolved.files, max_seq_length, revision=revision)
+    except ModelNotAvailable as error:
+        return None, [f"Semantic search is off, results use keyword matching only: {error}"]
+    if store.dimension and embedder.dimensions != store.dimension:
+        return None, [f"The installed {store.model} makes {embedder.dimensions}-dimensional vectors but the store "
+                      f"holds {store.dimension}; results use keyword matching only."]
+    warnings = []
+    claimed = store.header.get("embedding_profile_id")
+    if claimed and claimed != embedder.profile_id:
+        warnings.append("The installed model files differ from the ones that built the store; semantic scores may "
+                        "be less accurate until the store is rebuilt.")
+    return embedder, warnings

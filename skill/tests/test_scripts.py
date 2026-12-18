@@ -77,6 +77,26 @@ class ScriptsTest(SyncTestCase):
         report = json.loads(self.run_script("verify_vector_store.py", "--output-dir", str(self.out), expect=1).stdout)
         self.assertFalse(report["ok"])
 
+    def test_search_falls_back_to_keywords_without_the_model(self) -> None:
+        result = json.loads(self.run_script("search_papers.py", "graphene", "membranes", *self.zotero_args()).stdout)
+        self.assertEqual(result["papers"][0]["item_key"], "PAPER002")
+        self.assertFalse(result["search"]["semantic_used"])
+        self.assertIn("keyword matching", result["search"]["warnings"][0])
+        result = json.loads(self.run_script("search_papers.py", "fourth", "--match", "keyword",
+                                            "--output-dir", str(self.out)).stdout)
+        self.assertEqual(result["papers"][0]["passages"][0]["page"], 4)
+        self.assertNotIn("warnings", result["search"])
+
+    def test_related_and_fulltext(self) -> None:
+        related = json.loads(self.run_script("find_related_papers.py", "PAPER001", "--output-dir", str(self.out)).stdout)
+        self.assertIn("papers", related)
+        text = self.run_script("get_fulltext.py", "PAPER001", "--data-dir", str(self.z.root),
+                               "--max-pages", "2").stdout
+        self.assertIn("pages: 1-2 of 4", text)
+        self.assertIn("next_start_page: 3", text)
+        process = self.run_script("get_fulltext.py", "NOTHERE1", "--data-dir", str(self.z.root), expect=1)
+        self.assertIn("No paper", process.stderr)
+
     def test_snapshot_backup_and_detect(self) -> None:
         snap = json.loads(self.run_script("snapshot_zotero_db.py", *self.zotero_args()).stdout)
         self.assertTrue(snap["snapshot_exists"])
@@ -91,5 +111,7 @@ class ScriptsTest(SyncTestCase):
 
     def test_skill_1x_store_is_reported(self) -> None:
         (self.out / METADATA_FILE).write_text(json.dumps([{"item_key": "PAPER001", "vector": [0.1]}]))
+        process = self.run_script("search_papers.py", "water", "--output-dir", str(self.out), expect=1)
+        self.assertIn("1.x", process.stderr)
         report = json.loads(self.run_script("check_incremental_updates.py", *self.zotero_args(), expect=2).stdout)
         self.assertIn("1.x", report["plan"]["blockers"][0])
