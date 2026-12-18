@@ -1,0 +1,95 @@
+"""The command-line scripts, run as an agent runs them, on a synthetic library (no model needed)."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+
+from _support import SCRIPTS_DIR
+from test_sync import SyncTestCase
+
+from zvlib.cli import store_lock
+from zvlib.store import METADATA_FILE
+
+
+class ScriptsTest(SyncTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.sync()
+        self.env = {key: value for key, value in os.environ.items()
+                    if not key.startswith(("ZOTERO_", "HF_"))}
+        # No model anywhere: scripts that would need one must say so instead of downloading it.
+        self.env["ZOTERO_VECTORIZE_MODEL_CACHE"] = str(self.root / "model-cache")
+        self.env["ZOTERO_VECTORIZE_OFFLINE"] = "1"
+
+    def run_script(self, name: str, *args: str, expect: int = 0) -> subprocess.CompletedProcess:
+        process = subprocess.run(
+            [sys.executable, str(SCRIPTS_DIR / name), *args],
+            capture_output=True, text=True, env=self.env, cwd=self.root, timeout=120,
+        )
+        self.assertEqual(process.returncode, expect, process.stderr)
+        return process
+
+    def zotero_args(self) -> list[str]:
+        return ["--data-dir", str(self.z.root), "--output-dir", str(self.out)]
+
+    def test_check_reports_without_changing_the_store(self) -> None:
+        before = (self.out / METADATA_FILE).read_bytes()
+        self.z.set_field(self.other, "title", "Changed")
+        report = json.loads(self.run_script("check_incremental_updates.py", *self.zotero_args()).stdout)
+        self.assertEqual(report["plan"]["metadata"]["to_embed"], 1)
+        self.assertFalse(report["plan"]["up_to_date"])
+        self.assertEqual((self.out / METADATA_FILE).read_bytes(), before)
+
+    def test_update_without_model_fails_fast_with_guidance(self) -> None:
+        self.z.set_field(self.other, "title", "Changed")
+        process = self.run_script("apply_incremental_updates.py", *self.zotero_args(), expect=1)
+        self.assertIn("download_model.py", process.stderr)
+
+    def test_update_with_nothing_to_embed_needs_no_model(self) -> None:
+        self.z.set_field(self.other, "url", "https://example.org")
+        report = json.loads(self.run_script("apply_incremental_updates.py", *self.zotero_args()).stdout)
+        self.assertEqual(report["result"]["metadata"]["refreshed"], 1)
+
+    def test_only_one_writer_at_a_time(self) -> None:
+        self.z.set_field(self.other, "url", "https://example.org")
+        with store_lock(self.out):
+            process = self.run_script("apply_incremental_updates.py", *self.zotero_args(), expect=1)
+            self.assertIn("Another build or update is running", process.stderr)
+            self.run_script("check_incremental_updates.py", *self.zotero_args())  # reading is not blocked
+        self.run_script("apply_incremental_updates.py", *self.zotero_args())
+
+    def test_model_change_is_blocked(self) -> None:
+        process = self.run_script("check_incremental_updates.py", *self.zotero_args(),
+                                  "--model", "Xenova/all-MiniLM-L6-v2", expect=2)
+        self.assertTrue(json.loads(process.stdout)["plan"]["blockers"])
+
+    def test_verify(self) -> None:
+        report = json.loads(self.run_script("verify_vector_store.py", "--output-dir", str(self.out)).stdout)
+        self.assertTrue(report["ok"], report["problems"])
+        self.assertEqual(report["counts"]["metadata_items"], 2)
+        header_path = self.out / "vector_store_metadata.json"
+        header = json.loads(header_path.read_text())
+        header["chunk_count"] += 1
+        header_path.write_text(json.dumps(header))
+        report = json.loads(self.run_script("verify_vector_store.py", "--output-dir", str(self.out), expect=1).stdout)
+        self.assertFalse(report["ok"])
+
+    def test_snapshot_backup_and_detect(self) -> None:
+        snap = json.loads(self.run_script("snapshot_zotero_db.py", *self.zotero_args()).stdout)
+        self.assertTrue(snap["snapshot_exists"])
+        backup = json.loads(self.run_script("backup_with_retention.py", "--output-dir", str(self.out),
+                                            "--keep", "1").stdout)
+        self.assertIn(f"{METADATA_FILE}.bak.1", backup["created_backups"])
+        self.assertFalse((self.out / f"{METADATA_FILE}.bak.2").exists())
+        detected = json.loads(self.run_script("detect_zotero_paths.py", *self.zotero_args()).stdout)
+        self.assertTrue(detected["exists"]["db_path"])
+        self.assertEqual(detected["vector_store_format"], "zotero-vectorize JSON")
+        self.assertFalse(detected["model"]["installed"])
+
+    def test_skill_1x_store_is_reported(self) -> None:
+        (self.out / METADATA_FILE).write_text(json.dumps([{"item_key": "PAPER001", "vector": [0.1]}]))
+        report = json.loads(self.run_script("check_incremental_updates.py", *self.zotero_args(), expect=2).stdout)
+        self.assertIn("1.x", report["plan"]["blockers"][0])
