@@ -11,6 +11,7 @@ from typing import Iterable
 
 import numpy as np
 
+from .jsutil import js_trim
 from .lexical import LexicalScorer, LexicalText, has_cjk, prepare_lexical_text, should_fold_digits
 from .reference_passages import is_bibliography_passage
 
@@ -173,7 +174,7 @@ class SearchIndex:
         filter_refs: set[tuple[int, str]] | None = None,
     ) -> SearchResponse:
         """Hybrid search over metadata and passages, as the plugin's ``scoreSearch`` in ``hybrid`` mode."""
-        query = query.strip()
+        query = js_trim(query or "")
         top_k = max(1, min(50, top_k))
         alpha = max(0.0, min(1.0, hybrid_alpha))
         if not query:
