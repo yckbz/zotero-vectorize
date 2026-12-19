@@ -225,6 +225,8 @@ class Plan:
     rebuild: tuple[str, ...]
     # Parts emptied before running because their vectors cannot be mixed with the new ones.
     reset: dict[str, str] = field(default_factory=dict)
+    # Passage layout of passages a plugin export brought (None: the layout asked for).
+    export_chunking_key: str | None = None
     metadata_embed: list[tuple[ItemMetadata, str]] = field(default_factory=list)
     metadata_refresh: list[ItemMetadata] = field(default_factory=list)
     metadata_remove: list[tuple[int, str]] = field(default_factory=list)
@@ -339,9 +341,15 @@ def make_plan(
     """Compare the library with the store. Reads PDF files' signatures but never their text.
 
     ``export_chunking_key`` is the passage layout assumed for passages a plugin export brought (the export does
-    not record it); passages are adopted only when it is the layout asked for. None assumes the asked layout.
+    not record it); passages are adopted only when it is the layout asked for. None assumes the asked layout. Once
+    the skill has saved the store, the layout recorded by its first run is used instead, so passages a first run
+    did not reach (interrupted, or limited with --item-id) are still compared with the layout they really have.
     """
     plan = Plan(settings=settings, parts=parts, rebuild=rebuild)
+    if store.has_skill_state:
+        recorded = store.skill.get("export_chunking_key")
+        export_chunking_key = recorded if isinstance(recorded, str) and recorded else None
+    plan.export_chunking_key = export_chunking_key
 
     if legacy_store:
         if rebuild:
@@ -380,7 +388,7 @@ def make_plan(
                        set(pending.get(METADATA) or []), selected)
     if FULLTEXT in parts:
         _plan_fulltext(plan, store, library, FULLTEXT in rebuild or FULLTEXT in plan.reset,
-                       set(pending.get(FULLTEXT) or []), only_item_ids, export_chunking_key)
+                       set(pending.get(FULLTEXT) or []), only_item_ids, plan.export_chunking_key)
     if only_item_ids is not None:
         known = {item.item_id for item in library.items.values()}
         unknown = sorted(only_item_ids - known)
@@ -613,9 +621,12 @@ def run_plan(
     """Carry out a plan and save the store. Progress is saved periodically and when the run is interrupted."""
     if plan.blockers:
         raise RuntimeError("The plan has blockers: " + " ".join(plan.blockers))
-    if not store.has_skill_state and not store.is_empty() and store.header.get("updated_at"):
-        # Saving replaces updated_at; keep the export's time for passages adopted later (an interrupted first run).
-        store.skill.setdefault("export_updated_at", store.header["updated_at"])
+    if not store.has_skill_state and not store.is_empty():
+        # The first run of the skill on a plugin export keeps what later runs need to judge passages it does not
+        # reach: the export's time (saving replaces updated_at) and the passage layout assumed for the export.
+        if store.header.get("updated_at"):
+            store.skill.setdefault("export_updated_at", store.header["updated_at"])
+        store.skill.setdefault("export_chunking_key", plan.export_chunking_key or plan.settings.chunking_key)
     if plan.needs_embedder and embedder is None:
         raise RuntimeError("This plan embeds text but no embedder was given")
     if embedder is not None and embedder.model_id != plan.settings.model_id:

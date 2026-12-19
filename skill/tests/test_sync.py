@@ -397,6 +397,23 @@ class ModelAndRebuildTest(SyncTestCase):
         plan, _, _ = self.sync(settings=everything)
         self.assertFalse(plan.has_changes)
 
+    def test_passage_layout_change_survives_an_interrupted_first_update(self) -> None:
+        exported = Settings(max_pdf_pages=1)
+        self.sync(settings=exported)
+        header = json.loads((self.out / STORE_META_FILE).read_text())
+        header.pop("skill")
+        (self.out / STORE_META_FILE).write_text(json.dumps(header))
+        everything = Settings(max_pdf_pages=0)
+        # The first update reaches only the first paper (as if stopped there, or run with --item-id) ...
+        plan, _, store = self.sync(settings=everything, export_chunking_key=exported.chunking_key, only={self.paper})
+        self.assertEqual(store.skill["export_chunking_key"], exported.chunking_key)
+        # ... and the next one, where the store's own settings already ask for all pages, still re-cuts the other.
+        plan, _, store = self.sync(settings=everything, export_chunking_key=everything.chunking_key)
+        self.assertEqual([(t.attachment.attachment_key, t.reason) for t in plan.attachment_index],
+                         [("PDFKEY02", "layout")])
+        plan, _, _ = self.sync(settings=everything, export_chunking_key=everything.chunking_key)
+        self.assertFalse(plan.has_changes)
+
     def test_pdf_replaced_after_the_plugin_export_is_read_again(self) -> None:
         self.sync()
         header = json.loads((self.out / STORE_META_FILE).read_text())
