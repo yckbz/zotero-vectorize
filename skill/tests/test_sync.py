@@ -15,7 +15,16 @@ from _zotero_fixture import FakeEmbedder, ZoteroFixture, page_text, write_pdf
 from zvlib.embedding import DEFAULT_MODEL, embedding_profile_id
 from zvlib import store as store_module
 from zvlib.store import FULLTEXT_FILE, METADATA_FILE, STORE_META_FILE, LegacyStoreError, VectorStore
-from zvlib.sync import FULLTEXT, METADATA, PARTS, Settings, infer_max_seq_length, make_plan, run_plan
+from zvlib.sync import (
+    FULLTEXT,
+    METADATA,
+    PARTS,
+    Settings,
+    infer_max_seq_length,
+    make_plan,
+    run_plan,
+    store_max_seq_length,
+)
 from zvlib.zotero_db import ZoteroReader, snapshot_database
 
 
@@ -394,6 +403,20 @@ class ModelAndRebuildTest(SyncTestCase):
         self.assertEqual(store.skill["export_updated_at"], header["updated_at"])
         plan, _, _ = self.sync()
         self.assertFalse(plan.has_changes)
+
+    def test_token_limit_of_an_adopted_export_is_found_again_on_later_updates(self) -> None:
+        short = FakeEmbedder(max_seq_length=64)
+        self.sync(short, settings=Settings(max_seq_length=64))
+        header = json.loads((self.out / STORE_META_FILE).read_text())
+        header.pop("skill")  # the plugin's export of a verified 64-token index
+        (self.out / STORE_META_FILE).write_text(json.dumps(header))
+        for _ in range(2):  # the first update adopts without embedding; the second must still know the limit
+            store = VectorStore.load(self.out)
+            limit = store_max_seq_length(store, DEFAULT_MODEL, short.revision)
+            self.assertEqual(limit, 64)
+            plan, _, _ = self.sync(short, settings=Settings(max_seq_length=limit))
+        self.assertFalse(plan.has_changes)
+        self.sync(short, settings=Settings(), expect_blocked=True)  # 512 would not match the vectors
 
     def test_vectors_without_a_profile_are_never_labelled_verified(self) -> None:
         self.sync()

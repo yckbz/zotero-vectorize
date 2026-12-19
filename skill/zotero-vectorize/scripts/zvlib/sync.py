@@ -116,6 +116,22 @@ def recorded_settings(store: VectorStore) -> Settings | None:
     return None
 
 
+def recorded_max_seq_length(store: VectorStore) -> int | None:
+    """The token limit the skill recorded for the store's vectors, if any."""
+    skill = store.header.get("skill")
+    value = skill.get("max_seq_length") if isinstance(skill, dict) else None
+    return int(value) if value else None
+
+
+def store_max_seq_length(store: VectorStore, model_id: str, revision: str | None) -> int | None:
+    """The token limit of the store's vectors: as recorded, else found from its embedding profile id (a plugin
+    export, or a store that adopted one without embedding anything, records it only there)."""
+    recorded = recorded_max_seq_length(store)
+    if recorded or not revision or store.model != model_id:
+        return recorded
+    return infer_max_seq_length(model_id, revision, store.header.get("embedding_profile_id"))
+
+
 def infer_max_seq_length(model_id: str, revision: str, profile_id: str | None) -> int | None:
     """The token limit whose embedding profile matches ``profile_id`` (for stores the plugin exported, which
     record only the profile id)."""
@@ -294,7 +310,7 @@ def compatibility_problem(store: VectorStore, settings: Settings, revision: str 
     if store.engine != ENGINE or store.model != settings.model_id:
         held = f"{store.engine or 'unknown engine'} / {store.model or 'unknown model'}"
         return f"the store holds vectors from {held}, not {ENGINE} / {settings.model_id}"
-    recorded_length = store.skill.get("max_seq_length") if store.has_skill_state else None
+    recorded_length = recorded_max_seq_length(store)
     if recorded_length and int(recorded_length) != settings.max_seq_length:
         return (f"the store was embedded with max_seq_length {recorded_length}, "
                 f"not {settings.max_seq_length}")

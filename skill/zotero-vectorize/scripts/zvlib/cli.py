@@ -27,7 +27,7 @@ from .embedding import (
 from .pdf import MissingDependency
 from .plugin_prefs import PluginPreferences, read_plugin_preferences
 from .store import LegacyStoreError, StoreError, VectorStore
-from .sync import Settings, infer_max_seq_length, stderr_log
+from .sync import Settings, stderr_log, store_max_seq_length
 from .zotero_db import LibrarySnapshot, ZoteroError, ZoteroPaths, ZoteroReader, resolve_zotero_paths, snapshot_database
 
 EXIT_ERROR = 1
@@ -293,11 +293,7 @@ def load_query_embedder(store: VectorStore, args: argparse.Namespace) -> tuple[O
     try:
         resolved = find_model(store.model, args, paths.data_dir)
         revision = files_revision(resolved.files)
-        if store.has_skill_state:
-            max_seq_length = int(store.skill.get("max_seq_length") or DEFAULT_MAX_SEQ_LENGTH)
-        else:  # a plugin export records its token limit only inside the embedding profile id
-            max_seq_length = infer_max_seq_length(store.model, revision, store.header.get("embedding_profile_id")) \
-                or DEFAULT_MAX_SEQ_LENGTH
+        max_seq_length = store_max_seq_length(store, store.model, revision) or DEFAULT_MAX_SEQ_LENGTH
         embedder = OnnxEmbedder(store.model, resolved.files, max_seq_length, revision=revision)
     except ModelNotAvailable as error:
         return None, [f"Semantic search is off, results use keyword matching only: {error}"]

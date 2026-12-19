@@ -25,12 +25,12 @@ from .pdf import require_pymupdf
 from .store import SNAPSHOT_DIR
 from .sync import (
     PARTS,
-    infer_max_seq_length,
     library_summary,
     make_plan,
     plugin_settings_notes,
     resolve_settings,
     run_plan,
+    store_max_seq_length,
     store_summary,
 )
 
@@ -60,10 +60,9 @@ def _sync(args: argparse.Namespace, directory: Path, parts: tuple[str, ...], reb
     overrides = setting_overrides(args)
     settings = resolve_settings(known_store, overrides, plugin_preferences())
     revision = installed_revision(settings, args, paths)
-    if (revision and not legacy and not store.has_skill_state and store.model == settings.model_id
-            and getattr(args, "max_seq_length", None) is None):
+    if not legacy and getattr(args, "max_seq_length", None) is None:
         # A plugin export records its token limit only inside the embedding profile id.
-        inferred = infer_max_seq_length(settings.model_id, revision, store.header.get("embedding_profile_id"))
+        inferred = store_max_seq_length(store, settings.model_id, revision)
         if inferred:
             settings = replace(settings, max_seq_length=inferred)
     notes = plugin_settings_notes(known_store, settings, plugin_preferences(), overrides, parts)
