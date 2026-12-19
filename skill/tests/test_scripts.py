@@ -8,6 +8,7 @@ import subprocess
 import sys
 
 from _support import SCRIPTS_DIR
+from _zotero_fixture import home_env, write_zotero_prefs
 from test_sync import SyncTestCase
 
 from zvlib.cli import store_lock
@@ -23,6 +24,9 @@ class ScriptsTest(SyncTestCase):
         # No model anywhere: scripts that would need one must say so instead of downloading it.
         self.env["ZOTERO_VECTORIZE_MODEL_CACHE"] = str(self.root / "model-cache")
         self.env["ZOTERO_VECTORIZE_OFFLINE"] = "1"
+        # A home folder of the test's own, so the real Zotero profile's plugin settings are never read.
+        self.home = self.root / "home"
+        self.env.update(home_env(self.home))
 
     def run_script(self, name: str, *args: str, expect: int = 0) -> subprocess.CompletedProcess:
         process = subprocess.run(
@@ -60,6 +64,28 @@ class ScriptsTest(SyncTestCase):
             self.assertIn("Another build or update is running", process.stderr)
             self.run_script("check_incremental_updates.py", *self.zotero_args())  # reading is not blocked
         self.run_script("apply_incremental_updates.py", *self.zotero_args())
+
+    def test_new_stores_follow_the_plugin_settings(self) -> None:
+        write_zotero_prefs(self.home, {"extensions.zotero-vectorize.chunkOverlap": 256,
+                                       "extensions.zotero-vectorize.localMirror": "hf-mirror"})
+        detected = json.loads(self.run_script("detect_zotero_paths.py", *self.zotero_args()).stdout)
+        self.assertEqual(detected["plugin_settings"]["chunk_overlap"], 256)
+        self.assertTrue(detected["plugin_settings"]["found"])
+
+        fresh = ["--data-dir", str(self.z.root), "--output-dir", str(self.root / "fresh")]
+        report = json.loads(self.run_script("check_incremental_updates.py", *fresh).stdout)
+        self.assertEqual(report["plan"]["settings"]["chunking"]["chunk_overlap"], 256)
+        self.assertIn("Following the Zotero plugin's settings: chunk_overlap 256.", report["plan"]["notes"])
+
+        # The store built in setUp keeps its own layout, and says how to follow the plugin.
+        report = json.loads(self.run_script("check_incremental_updates.py", *self.zotero_args()).stdout)
+        self.assertEqual(report["plan"]["settings"]["chunking"]["chunk_overlap"], 128)
+        self.assertTrue(report["plan"]["up_to_date"])
+        self.assertIn("pass --chunk-overlap 256", " ".join(report["plan"]["notes"]))
+
+        self.env["ZOTERO_VECTORIZE_IGNORE_PLUGIN_SETTINGS"] = "1"
+        report = json.loads(self.run_script("check_incremental_updates.py", *fresh).stdout)
+        self.assertEqual(report["plan"]["settings"]["chunking"]["chunk_overlap"], 128)
 
     def test_model_change_is_blocked(self) -> None:
         process = self.run_script("check_incremental_updates.py", *self.zotero_args(),

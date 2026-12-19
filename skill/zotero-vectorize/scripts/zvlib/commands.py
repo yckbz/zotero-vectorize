@@ -14,6 +14,7 @@ from .cli import (
     load_store,
     open_library,
     output_dir,
+    plugin_preferences,
     print_json,
     setting_overrides,
     store_lock,
@@ -22,7 +23,16 @@ from .cli import (
 )
 from .pdf import require_pymupdf
 from .store import SNAPSHOT_DIR
-from .sync import PARTS, infer_max_seq_length, library_summary, make_plan, resolve_settings, run_plan, store_summary
+from .sync import (
+    PARTS,
+    infer_max_seq_length,
+    library_summary,
+    make_plan,
+    plugin_settings_notes,
+    resolve_settings,
+    run_plan,
+    store_summary,
+)
 
 
 def sync_main(
@@ -46,7 +56,9 @@ def _sync(args: argparse.Namespace, directory: Path, parts: tuple[str, ...], reb
           apply_changes: bool, preview: int, only_item_ids: set[int] | None) -> int:
     paths = zotero_paths(args)
     store, legacy = load_store(directory)
-    settings = resolve_settings(None if legacy else store, setting_overrides(args))
+    known_store = None if legacy else store
+    overrides = setting_overrides(args)
+    settings = resolve_settings(known_store, overrides, plugin_preferences())
     revision = installed_revision(settings, args, paths)
     if (revision and not legacy and not store.has_skill_state and store.model == settings.model_id
             and getattr(args, "max_seq_length", None) is None):
@@ -54,12 +66,15 @@ def _sync(args: argparse.Namespace, directory: Path, parts: tuple[str, ...], reb
         inferred = infer_max_seq_length(settings.model_id, revision, store.header.get("embedding_profile_id"))
         if inferred:
             settings = replace(settings, max_seq_length=inferred)
+    notes = plugin_settings_notes(known_store, settings, plugin_preferences(), overrides, parts)
 
     with open_library(args, paths, directory / SNAPSHOT_DIR) as (library, _reader, snapshot):
 
         def plan_with(model_revision: str | None):
-            return make_plan(store, library, settings, parts=parts, rebuild=rebuild, model_revision=model_revision,
+            plan = make_plan(store, library, settings, parts=parts, rebuild=rebuild, model_revision=model_revision,
                              only_item_ids=only_item_ids, legacy_store=legacy)
+            plan.notes.extend(notes)
+            return plan
 
         plan = plan_with(revision)
         if revision is None and plan.needs_embedder and not plan.blockers:

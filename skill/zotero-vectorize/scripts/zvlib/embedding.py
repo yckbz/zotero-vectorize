@@ -181,6 +181,7 @@ def resolve_model(
     *,
     model_dir: Path | None = None,
     zotero_data_dir: Path | None = None,
+    plugin_custom_dir: Path | None = None,
     allow_download: bool = True,
     offline: bool = False,
     mirror: str = "huggingface",
@@ -189,7 +190,9 @@ def resolve_model(
     """Find a model's files, downloading them into the cache when allowed.
 
     An explicit ``model_dir`` (or ``ZOTERO_VECTORIZE_MODEL_DIR``) is the only place used. Otherwise the Zotero
-    plugin's model folder is reused when it has the model, then the skill's cache.
+    plugin's copy is reused when it has the model (the folder set in the plugin, ``plugin_custom_dir``, then the
+    plugin's own model folder), then the skill's cache. Downloads go to the cache, or to an explicit
+    ``model_dir``, never into the plugin's folders.
     """
     env_dir = os.environ.get("ZOTERO_VECTORIZE_MODEL_DIR")
     if model_dir is not None or env_dir:
@@ -198,6 +201,8 @@ def resolve_model(
         download_dir = directory
     else:
         candidates = []
+        if plugin_custom_dir is not None:
+            candidates.append((Path(plugin_custom_dir).expanduser(), "zotero-plugin"))
         if zotero_data_dir is not None:
             candidates.append((plugin_model_dir(zotero_data_dir, model_id), "zotero-plugin"))
         download_dir = default_cache_dir() / model_slug(model_id)

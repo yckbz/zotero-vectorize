@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Show where the skill finds Zotero, the vector store and the embedding model, and which packages are missing."""
+"""Show where the skill finds Zotero, the vector store, the embedding model and the plugin's settings, and which
+packages are missing."""
 
 from __future__ import annotations
 
@@ -9,7 +10,7 @@ import platform
 import sys
 
 from zvlib import cli
-from zvlib.embedding import DEFAULT_MODEL, ModelNotAvailable, resolve_model
+from zvlib.embedding import ModelNotAvailable
 from zvlib.store import VectorStore
 
 
@@ -25,17 +26,16 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     cli.add_zotero_args(parser)
     cli.add_output_arg(parser)
-    parser.add_argument("--model", help="Model to look for (default: the store's model, else the plugin's default)")
+    parser.add_argument("--model", help="Model to look for (default: the store's model, else the plugin's)")
     parser.add_argument("--model-dir", help="Folder holding the model files")
     args = parser.parse_args()
 
     paths = cli.zotero_paths(args)
     directory = cli.output_dir(args)
     store, legacy = cli.load_store(directory)
-    model_id = args.model or (store.model if not legacy and store.model else DEFAULT_MODEL)
+    model_id = args.model or (store.model if not legacy and store.model else cli.default_model())
     try:
-        resolved = resolve_model(model_id, model_dir=args.model_dir, zotero_data_dir=paths.data_dir,
-                                 allow_download=False)
+        resolved = cli.find_model(model_id, args, paths.data_dir)
         model = {"id": model_id, "installed": True, "source": resolved.source, "directory": str(resolved.files.directory)}
     except ModelNotAvailable:
         model = {"id": model_id, "installed": False,
@@ -66,6 +66,7 @@ def main() -> int:
         "vector_store_format": "zotero-vectorize skill 1.x (rebuild needed)" if legacy else (
             "zotero-vectorize JSON" if VectorStore.exists(directory) else None),
         "model": model,
+        "plugin_settings": cli.plugin_preferences().to_json(),
         "packages": packages,
         "missing_packages": missing,
         "notes": [note for note in (

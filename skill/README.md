@@ -8,6 +8,7 @@ It follows the plugin's logic, ported to Python:
 - The model, tokenizer and pooling are the plugin's (`Xenova/paraphrase-multilingual-MiniLM-L12-v2` on ONNX Runtime by default), and the store records the same embedding profile, so the plugin imports the vectors into its active index.
 - Updates use the plugin's rules: metadata hashes, file MD5s, passage layout, retries of unreadable PDFs, removal of passages whose file is gone. Unchanged passages keep their vectors.
 - Search uses the plugin's hybrid ranking and returns what its MCP tools `search_papers`, `find_related_papers` and `get_fulltext` return.
+- Where the plugin is installed, new stores and searches follow its settings (read from Zotero's `prefs.js`), so the skill's passages and rankings match the plugin's.
 
 Zotero is only read, through a snapshot of its database. The store files are written atomically, and the two previous versions of each are kept.
 

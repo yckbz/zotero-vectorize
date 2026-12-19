@@ -42,6 +42,7 @@ from .embedding import (
     embedding_profile_id,
 )
 from .pdf import extract_pdf_pages
+from .plugin_prefs import PluginPreferences
 from .store import ChunkRecord, MetadataRecord, VectorStore, library_item_ref, now_iso
 from .zotero_db import FileSignature, ItemMetadata, LibrarySnapshot, PdfAttachment, file_signature
 
@@ -125,10 +126,67 @@ def infer_max_seq_length(model_id: str, revision: str, profile_id: str | None) -
     return None
 
 
-def resolve_settings(store: VectorStore | None, overrides: dict) -> Settings:
-    """The store's recorded settings (or the defaults), with any value the user gave on the command line."""
-    base = (recorded_settings(store) if store is not None else None) or Settings()
+# Settings fields, with the names reports use and the flags that set them.
+SETTING_NAMES = {"model_id": "model", "max_seq_length": "max_seq_length", "chunk_size": "chunk_size",
+                 "chunk_overlap": "chunk_overlap", "max_pdf_pages": "max_pdf_pages"}
+SETTING_FLAGS = {"model_id": "--model", "max_seq_length": "--max-seq-length", "chunk_size": "--chunk-size",
+                 "chunk_overlap": "--chunk-overlap", "max_pdf_pages": "--max-pdf-pages"}
+EMBEDDING_FIELDS = ("model_id", "max_seq_length")
+CHUNKING_FIELDS = ("chunk_size", "chunk_overlap", "max_pdf_pages")
+
+
+def resolve_settings(store: VectorStore | None, overrides: dict, plugin: PluginPreferences | None = None) -> Settings:
+    """The settings to build or update with.
+
+    Values given on the command line come first. A store built by the skill keeps the settings it was built with,
+    so updates never change its passages or vectors unasked. A new store, or one the plugin exported (which
+    records only its model), takes the plugin's settings where the user changed them, else the plugin's defaults.
+    """
+    if store is not None and store.has_skill_state:
+        base = recorded_settings(store) or Settings()
+    else:
+        base = replace(Settings(), **(plugin.index_settings() if plugin else {}))
+        if store is not None and store.engine == ENGINE and store.model:
+            base = replace(base, model_id=store.model)
     return replace(base, **{key: value for key, value in overrides.items() if value is not None}).validate()
+
+
+def plugin_settings_notes(store: VectorStore | None, settings: Settings, plugin: PluginPreferences | None,
+                          overrides: dict, parts: tuple[str, ...] = PARTS) -> list[str]:
+    """Notes on the plugin's settings: which ones a new store follows, or how a store's own settings differ."""
+    if plugin is None or not plugin.found:
+        return []
+    chosen = {key for key, value in overrides.items() if value is not None}
+    fields = [name for name in (*EMBEDDING_FIELDS, *(CHUNKING_FIELDS if FULLTEXT in parts else ()))
+              if name not in chosen and (plugin.local_model or name not in EMBEDDING_FIELDS)]
+    notes = []
+    if store is not None and store.has_skill_state:
+        wanted = replace(Settings(), **plugin.index_settings())  # the plugin's values, with its defaults
+        differing = [name for name in fields if getattr(wanted, name) != getattr(settings, name)]
+        if differing:
+            listed = ", ".join(f"{SETTING_NAMES[name]} {getattr(wanted, name)} (this store: {getattr(settings, name)})"
+                               for name in differing)
+            flags = " ".join(f"{SETTING_FLAGS[name]} {getattr(wanted, name)}" for name in differing)
+            if any(name in EMBEDDING_FIELDS for name in differing):
+                how = (f"rebuild with build_metadata_vectors.py and build_fulltext_vectors.py {flags} "
+                       "(everything is embedded again)")
+            else:
+                how = f"pass {flags} to the next update (every PDF is read again)"
+            notes.append(f"The Zotero plugin uses {listed}. The store keeps the settings it was built with; "
+                         f"to follow the plugin, {how}.")
+        return notes
+    changed = plugin.index_settings()
+    defaults = Settings()
+    followed = [name for name in fields if name in changed and getattr(settings, name) == changed[name]
+                and changed[name] != getattr(defaults, name)]
+    if followed:
+        notes.append("Following the Zotero plugin's settings: "
+                     + ", ".join(f"{SETTING_NAMES[name]} {getattr(settings, name)}" for name in followed) + ".")
+    if not plugin.local_model and (store is None or store.is_empty()) and "model_id" not in chosen:
+        notes.append(f"The Zotero plugin embeds with {plugin.engine}, which the skill cannot run, so the store "
+                     f"uses the local model {settings.model_id}. The plugin would import these vectors as a "
+                     "separate index, not as its active one.")
+    return notes
 
 
 # --- Planning ----------------------------------------------------------------------------------------------------

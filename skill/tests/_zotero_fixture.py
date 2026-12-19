@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import sqlite3
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -143,6 +145,27 @@ class ZoteroFixture:
 
     def pdf_path(self, key: str, file_name: str = "paper.pdf") -> Path:
         return self.storage / key / file_name
+
+
+def home_env(home: Path) -> dict[str, str]:
+    """Environment variables that make ``home`` the user's home folder, where Zotero's profile is looked up."""
+    return {"HOME": str(home), "USERPROFILE": str(home), "APPDATA": str(home / "AppData" / "Roaming")}
+
+
+def write_zotero_prefs(home: Path, prefs: dict[str, object]) -> Path:
+    """Write a Zotero profile's prefs.js under ``home``, where Zotero keeps it on this platform."""
+    if sys.platform == "darwin":
+        root = home / "Library" / "Application Support" / "Zotero" / "Profiles"
+    elif sys.platform == "win32":
+        root = home / "AppData" / "Roaming" / "Zotero" / "Zotero" / "Profiles"
+    else:
+        root = home / ".zotero" / "zotero"
+    path = root / "abcd1234.default" / "prefs.js"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = ["// Mozilla User Preferences", ""]
+    lines += [f"user_pref({json.dumps(key)}, {json.dumps(value)});" for key, value in prefs.items()]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
 
 
 def write_pdf(path: Path, pages: list[str]) -> None:

@@ -32,6 +32,8 @@ Start with `python scripts/detect_zotero_paths.py --output-dir <store-dir>`: it 
 
 **Blocker "different model files".** The model folder now has other files than the ones that built the store, for example a re-download of another revision. Rebuild, or point `--model-dir` at the original files.
 
+**Passages or results differ from the plugin's.** Compare `plan.settings` in the check report with the plugin's settings (`detect_zotero_paths.py` shows them under `plugin_settings`). A store keeps the settings it was built with, and `plan.notes` gives the flags that would follow the plugin. Some differences remain even with identical settings, because PyMuPDF and the plugin's PDF reader do not extract text identically (spacing, ligatures, hyphenation).
+
 **`verify_vector_store.py` reports count mismatches.** A run stopped while writing. Run `apply_incremental_updates.py`: it compares the store with Zotero and repairs what is missing. The previous files are in `.bak.1` and `.bak.2`.
 
 **"damaged at line N".** A store file was truncated or edited. Restore it from `.bak.1` (copy it over the damaged file) or rebuild that part.

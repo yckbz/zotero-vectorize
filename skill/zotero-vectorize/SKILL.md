@@ -41,7 +41,7 @@ python -m pip install -r requirements.txt   # Python 3.10+; numpy, regex, onnxru
 python scripts/detect_zotero_paths.py --output-dir <store-dir>
 ```
 
-The report shows the Zotero database and storage, whether a store exists, whether the model is installed, and which packages are missing. If `db_path` does not exist, ask the user for Zotero's data directory (Zotero: Settings, Advanced, Files and Folders, Show Data Directory) and pass it with `--data-dir`.
+The report shows the Zotero database and storage, whether a store exists, whether the model is installed, the plugin's settings (new stores and searches follow them, see `references/config.md`), and which packages are missing. If `db_path` does not exist, ask the user for Zotero's data directory (Zotero: Settings, Advanced, Files and Folders, Show Data Directory) and pass it with `--data-dir`.
 
 ### 2) Make sure the model is available
 

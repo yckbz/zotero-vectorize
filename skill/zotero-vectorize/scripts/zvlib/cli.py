@@ -9,19 +9,23 @@ import signal
 import sys
 import tempfile
 from contextlib import contextmanager
+from functools import lru_cache
 from pathlib import Path
 from typing import Callable, Iterator, NoReturn
 
 from .embedding import (
     DEFAULT_MAX_SEQ_LENGTH,
+    DEFAULT_MODEL,
     ENGINE,
     MIRRORS,
     ModelNotAvailable,
     OnnxEmbedder,
+    ResolvedModel,
     files_revision,
     resolve_model,
 )
 from .pdf import MissingDependency
+from .plugin_prefs import PluginPreferences, read_plugin_preferences
 from .store import LegacyStoreError, StoreError, VectorStore
 from .sync import Settings, infer_max_seq_length, stderr_log
 from .zotero_db import LibrarySnapshot, ZoteroError, ZoteroPaths, ZoteroReader, resolve_zotero_paths, snapshot_database
@@ -96,15 +100,16 @@ def add_output_arg(parser: argparse.ArgumentParser) -> None:
 
 def add_model_args(parser: argparse.ArgumentParser) -> None:
     group = parser.add_argument_group("embedding model")
-    group.add_argument("--model", help="Model id (default: the store's model, else "
-                       "Xenova/paraphrase-multilingual-MiniLM-L12-v2, the plugin's default)")
+    group.add_argument("--model", help="Model id (default: the store's model, else the Zotero plugin's local model, "
+                       "else Xenova/paraphrase-multilingual-MiniLM-L12-v2)")
     group.add_argument("--model-dir", type=Path, help="Folder with tokenizer.json and an ONNX model; nothing is "
                        "downloaded (default: $ZOTERO_VECTORIZE_MODEL_DIR)")
-    group.add_argument("--max-seq-length", type=int, help="Tokens per text, 64-512 (default: the store's, else 512)")
+    group.add_argument("--max-seq-length", type=int, help="Tokens per text, 64-512 (default: the store's, else the "
+                       "plugin's, else 512)")
     group.add_argument("--offline", action="store_true", help="Never download; fail fast if the model is missing "
                        "(also $ZOTERO_VECTORIZE_OFFLINE=1 or $HF_HUB_OFFLINE=1)")
-    group.add_argument("--mirror", choices=MIRRORS, default="huggingface",
-                       help="Host tried first for downloads; the other is the fallback")
+    group.add_argument("--mirror", choices=MIRRORS, help="Host tried first for downloads; the other is the fallback "
+                       "(default: the plugin's choice, else huggingface)")
     # Accepted for compatibility with skill 1.x; batch sizes now follow the plugin so vectors match it.
     for flag in ("--batch-size", "--metadata-batch-size", "--fulltext-batch-size"):
         group.add_argument(flag, type=int, help=argparse.SUPPRESS)
@@ -112,10 +117,12 @@ def add_model_args(parser: argparse.ArgumentParser) -> None:
 
 def add_chunk_args(parser: argparse.ArgumentParser) -> None:
     group = parser.add_argument_group("PDF passages")
-    group.add_argument("--chunk-size", type=int, help="Characters per passage, 180-2000 (default: the store's, else 1024)")
+    group.add_argument("--chunk-size", type=int, help="Characters per passage, 180-2000 (default: the store's, else "
+                       "the plugin's, else 1024)")
     group.add_argument("--chunk-overlap", type=int, help="Characters shared by neighbouring passages, 0-600 "
-                       "(default: the store's, else 128)")
-    group.add_argument("--max-pdf-pages", type=int, help="Pages read per PDF, 0 for all (default: the store's, else 64)")
+                       "(default: the store's, else the plugin's, else 128)")
+    group.add_argument("--max-pdf-pages", type=int, help="Pages read per PDF, 0 for all (default: the store's, else "
+                       "the plugin's, else 64)")
 
 
 def setting_overrides(args: argparse.Namespace) -> dict:
@@ -212,24 +219,48 @@ def load_store(directory: Path) -> tuple[VectorStore, bool]:
         return VectorStore(directory=directory), True
 
 
+# --- The plugin's settings ---------------------------------------------------------------------------------------
+
+@lru_cache(maxsize=1)
+def plugin_preferences() -> PluginPreferences:
+    """The Zotero plugin's settings, which the skill follows where the store and the flags leave a choice."""
+    return read_plugin_preferences()
+
+
+def default_model() -> str:
+    """The model for a new store: the plugin's local model, else the plugin's default."""
+    prefs = plugin_preferences()
+    return prefs.local_model_id if prefs.local_model else DEFAULT_MODEL
+
+
+def download_mirror(args: argparse.Namespace) -> str:
+    return getattr(args, "mirror", None) or plugin_preferences().mirror or MIRRORS[0]
+
+
 # --- Model -------------------------------------------------------------------------------------------------------
+
+def find_model(model_id: str, args: argparse.Namespace, zotero_data_dir: Path | None, *,
+               allow_download: bool = False) -> ResolvedModel:
+    """The model's files: --model-dir, else the plugin's copy, else the skill's cache (downloading when allowed)."""
+    model_dir = getattr(args, "model_dir", None)
+    return resolve_model(
+        model_id, model_dir=Path(model_dir) if model_dir else None, zotero_data_dir=zotero_data_dir,
+        plugin_custom_dir=plugin_preferences().model_dir_for(model_id), allow_download=allow_download,
+        offline=bool(getattr(args, "offline", False)), mirror=download_mirror(args), log=stderr_log,
+    )
+
 
 def installed_revision(settings: Settings, args: argparse.Namespace, paths: ZoteroPaths) -> str | None:
     """Revision of the installed model files, or None when the model is not installed."""
     try:
-        resolved = resolve_model(settings.model_id, model_dir=args.model_dir, zotero_data_dir=paths.data_dir,
-                                 allow_download=False)
+        resolved = find_model(settings.model_id, args, paths.data_dir)
     except ModelNotAvailable:
         return None
     return files_revision(resolved.files)
 
 
 def load_embedder(settings: Settings, args: argparse.Namespace, paths: ZoteroPaths) -> OnnxEmbedder:
-    resolved = resolve_model(
-        settings.model_id, model_dir=args.model_dir, zotero_data_dir=paths.data_dir,
-        allow_download=True, offline=bool(getattr(args, "offline", False)), mirror=getattr(args, "mirror", "huggingface"),
-        log=stderr_log,
-    )
+    resolved = find_model(settings.model_id, args, paths.data_dir, allow_download=True)
     source = {"zotero-plugin": "the Zotero plugin's copy", "cache": "the skill's model cache",
               "downloaded": "a new download", "model-dir": "--model-dir", "env": "$ZOTERO_VECTORIZE_MODEL_DIR"}
     stderr_log(f"Model {settings.model_id} from {source.get(resolved.source, resolved.source)}")
@@ -259,8 +290,7 @@ def load_query_embedder(store: VectorStore, args: argparse.Namespace) -> tuple[O
                       "the skill cannot run; results use keyword matching only."]
     paths = resolve_zotero_paths(data_dir=getattr(args, "data_dir", None))
     try:
-        resolved = resolve_model(store.model, model_dir=args.model_dir, zotero_data_dir=paths.data_dir,
-                                 allow_download=False)
+        resolved = find_model(store.model, args, paths.data_dir)
         revision = files_revision(resolved.files)
         if store.has_skill_state:
             max_seq_length = int(store.skill.get("max_seq_length") or DEFAULT_MAX_SEQ_LENGTH)
