@@ -32,6 +32,8 @@ Start with `python scripts/detect_zotero_paths.py --output-dir <store-dir>`: it 
 
 **Blocker "the store holds vectors from ...".** The store was built with another model or engine, or `--model`/`--max-seq-length` asks for different ones. Run without those flags to keep the store's settings, or rebuild with the new ones (both build scripts).
 
+**Blocker "record no embedding profile".** The store came from the plugin's export of a "Legacy or imported" index, whose model files and token limit are unknown. The plugin keeps such vectors apart from its active index, and the skill does too: it can search them (with a warning) but will not add new vectors to them. Rebuild with both build scripts, or export the plugin's active index instead.
+
 **Blocker "different model files".** The model folder now has other files than the ones that built the store, for example a re-download of another revision. Rebuild, or point `--model-dir` at the original files.
 
 **Passages or results differ from the plugin's.** Compare `plan.settings` in the check report with the plugin's settings (`detect_zotero_paths.py` shows them under `plugin_settings`). A store keeps the settings it was built with, and `plan.notes` gives the flags that would follow the plugin. Some differences remain even with identical settings, because PyMuPDF and the plugin's PDF reader do not extract text identically (spacing, ligatures, hyphenation).

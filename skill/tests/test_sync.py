@@ -306,6 +306,21 @@ class ModelAndRebuildTest(SyncTestCase):
         plan, _, _ = self.sync()
         self.assertFalse(plan.has_changes)
 
+    def test_vectors_without_a_profile_are_never_labelled_verified(self) -> None:
+        self.sync()
+        header = json.loads((self.out / STORE_META_FILE).read_text())
+        header.pop("skill")
+        header.pop("embedding_profile_id")  # the plugin's export of a "Legacy or imported" index
+        (self.out / STORE_META_FILE).write_text(json.dumps(header))
+        self.z.set_field(self.other, "title", "Changed")
+        plan, _, _ = self.sync(expect_blocked=True)
+        self.assertIn("no embedding profile", plan.blockers[0])
+        # A metadata rebuild drops the unverified passages too, instead of relabelling them.
+        plan, _, store = self.sync(parts=(METADATA,), rebuild=(METADATA,))
+        self.assertEqual(set(plan.reset), set(PARTS))
+        self.assertEqual(store.chunk_count, 0)
+        self.assertEqual(store.header["embedding_profile_id"], FakeEmbedder().profile_id)
+
 
 class SettingsTest(unittest.TestCase):
     def test_token_limit_is_inferred_from_a_plugin_profile_id(self) -> None:

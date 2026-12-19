@@ -306,7 +306,10 @@ def load_query_embedder(store: VectorStore, args: argparse.Namespace) -> tuple[O
                       f"holds {store.dimension}; results use keyword matching only."]
     warnings = []
     claimed = store.header.get("embedding_profile_id")
-    if claimed and claimed != embedder.profile_id:
+    if not claimed:
+        warnings.append("The store records no embedding profile, so its vectors may come from other model files or "
+                        "another token limit; semantic scores may be less accurate until the store is rebuilt.")
+    elif claimed != embedder.profile_id:
         warnings.append("The installed model files differ from the ones that built the store; semantic scores may "
                         "be less accurate until the store is rebuilt.")
     return embedder, warnings

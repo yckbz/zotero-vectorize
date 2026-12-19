@@ -83,6 +83,9 @@ def check_store(store) -> tuple[list[str], list[str]]:
     elif not store.is_empty():
         warnings.append("The store has no skill update state (for example a plugin export); "
                         "the first update records it")
+    if not store.is_empty() and not store.header.get("embedding_profile_id"):
+        warnings.append("The vectors record no embedding profile (for example a plugin export of a legacy or "
+                        "imported index); updates need a rebuild, and search may rank less accurately")
     return problems, warnings
 
 

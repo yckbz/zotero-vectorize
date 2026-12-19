@@ -279,6 +279,10 @@ class Plan:
         }
 
 
+UNVERIFIED_VECTORS = ("the store's vectors record no embedding profile (as in a plugin export of a legacy or imported "
+                      "index), so the model files and token limit that made them are unknown")
+
+
 def compatibility_problem(store: VectorStore, settings: Settings, revision: str | None) -> str | None:
     """Why new vectors could not be added to the store's existing ones, or None when they can."""
     if store.is_empty():
@@ -291,7 +295,11 @@ def compatibility_problem(store: VectorStore, settings: Settings, revision: str 
         return (f"the store was embedded with max_seq_length {recorded_length}, "
                 f"not {settings.max_seq_length}")
     claimed = store.header.get("embedding_profile_id")
-    if revision and claimed and claimed != embedding_profile_id(settings.model_id, settings.max_seq_length, revision):
+    if not claimed:
+        # The plugin exports a "Legacy or imported" index without a profile: which model files and token limit made
+        # its vectors is unknown, so new vectors must not be mixed in and the store must not be labelled verified.
+        return UNVERIFIED_VECTORS
+    if revision and claimed != embedding_profile_id(settings.model_id, settings.max_seq_length, revision):
         return "the store was embedded with different model files than the ones installed now"
     return None
 
