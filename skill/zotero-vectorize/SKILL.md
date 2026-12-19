@@ -108,7 +108,9 @@ Report `ok`, the counts (metadata items, PDF attachments, passages), file sizes,
 
 ## Using the index in Zotero
 
-The plugin imports the folder under Settings, Vector Indexes, Import Index…, Three-File Vector JSON. Its search then cites the same pages. Vectors made with the plugin's model and settings are used directly; others are kept as a separate imported index.
+The plugin imports the folder under Settings, Vector Indexes, Import Index…, Three-File Vector JSON. Vectors made with the plugin's model and settings go into its active index; others are kept as a separate imported index.
+
+The plugin's own search uses the imported passages right away. Its MCP tools cite a passage only after the plugin has checked the PDF it came from: the plugin's next indexing pass reads each imported PDF again with its own PDF reader, keeps the vectors of passages whose text comes out identical, and embeds the rest. Until then, MCP results list the papers without passages. Because the two PDF readers differ slightly, expect part of the passages to be embedded again.
 
 ## Scripts
 
