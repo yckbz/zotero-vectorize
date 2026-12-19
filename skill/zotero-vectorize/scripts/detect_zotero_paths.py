@@ -6,12 +6,18 @@ from __future__ import annotations
 
 import argparse
 import importlib
+import json
 import platform
 import sys
 
-from zvlib import cli
-from zvlib.embedding import ModelNotAvailable
-from zvlib.store import VectorStore
+try:
+    from zvlib import cli
+    from zvlib.embedding import ModelNotAvailable
+    from zvlib.store import VectorStore
+except ImportError:  # a required package is missing: still report which ones
+    cli = None  # type: ignore[assignment]
+
+INSTALL_NOTE = "Install the missing packages: python -m pip install -r requirements.txt"
 
 
 def package_version(name: str) -> str | None:
@@ -20,6 +26,24 @@ def package_version(name: str) -> str | None:
     except ImportError:
         return None
     return str(getattr(module, "__version__", None) or getattr(module, "VersionBind", None) or "installed")
+
+
+def package_report() -> tuple[dict[str, str | None], list[str]]:
+    packages = {name: package_version(name) for name in ("numpy", "regex", "onnxruntime", "pymupdf")}
+    if packages["pymupdf"] is None and package_version("fitz"):
+        packages["pymupdf"] = package_version("fitz")
+    return packages, [name for name, version in packages.items() if version is None]
+
+
+def report_without_packages() -> int:
+    """What can be told before the skill's packages are installed."""
+    packages, missing = package_report()
+    sys.stdout.reconfigure(encoding="utf-8")
+    json.dump({"platform": platform.platform(), "python": sys.version.split()[0], "packages": packages,
+               "missing_packages": missing, "notes": [INSTALL_NOTE + ", then run this script again."]},
+              sys.stdout, indent=2)
+    sys.stdout.write("\n")
+    return 0
 
 
 def main() -> int:
@@ -41,11 +65,7 @@ def main() -> int:
         model = {"id": model_id, "installed": False,
                  "note": "Download it once with scripts/download_model.py, or pass --model-dir."}
 
-    packages = {name: package_version(module) for name, module in
-                (("numpy", "numpy"), ("regex", "regex"), ("onnxruntime", "onnxruntime"), ("pymupdf", "pymupdf"))}
-    if packages["pymupdf"] is None and package_version("fitz"):
-        packages["pymupdf"] = package_version("fitz")
-    missing = [name for name, version in packages.items() if version is None]
+    packages, missing = package_report()
 
     cli.print_json({
         "platform": platform.platform(),
@@ -73,11 +93,13 @@ def main() -> int:
             None if paths.database.is_file() else
             "zotero.sqlite was not found: in Zotero open Settings, Advanced, Files and Folders, Show Data Directory, "
             "and pass that folder with --data-dir.",
-            None if not missing else "Install the missing packages: python -m pip install -r requirements.txt",
+            None if not missing else INSTALL_NOTE,
         ) if note],
     })
     return 0
 
 
 if __name__ == "__main__":
+    if cli is None:
+        raise SystemExit(report_without_packages())
     cli.run(main)

@@ -93,6 +93,15 @@ class ScriptsTest(SyncTestCase):
         report = json.loads(self.run_script("check_incremental_updates.py", *fresh).stdout)
         self.assertEqual(report["plan"]["settings"]["chunking"]["chunk_overlap"], 128)
 
+    def test_detect_reports_missing_packages_without_them(self) -> None:
+        blocked = self.root / "blocked"
+        blocked.mkdir()
+        (blocked / "numpy.py").write_text("raise ImportError('numpy is not installed (test)')\n")
+        self.env["PYTHONPATH"] = str(blocked)
+        report = json.loads(self.run_script("detect_zotero_paths.py").stdout)
+        self.assertIn("numpy", report["missing_packages"])
+        self.assertIn("pip install -r requirements.txt", report["notes"][0])
+
     def test_model_list(self) -> None:
         models = json.loads(self.run_script("download_model.py", "--list").stdout)["models"]
         default = [model for model in models if model["default"]]
