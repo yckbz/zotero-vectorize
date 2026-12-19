@@ -67,6 +67,8 @@ def _sync(args: argparse.Namespace, directory: Path, parts: tuple[str, ...], reb
         if inferred:
             settings = replace(settings, max_seq_length=inferred)
     notes = plugin_settings_notes(known_store, settings, plugin_preferences(), overrides, parts)
+    # A plugin export does not record how its passages were cut; the plugin's settings are the best guess.
+    export_layout = resolve_settings(known_store, {}, plugin_preferences()).chunking_key
 
     # A check only reads: its snapshot goes to a temporary folder, so it never writes into the store's directory.
     snapshot_dir = directory / SNAPSHOT_DIR if apply_changes else None
@@ -74,7 +76,7 @@ def _sync(args: argparse.Namespace, directory: Path, parts: tuple[str, ...], reb
 
         def plan_with(model_revision: str | None):
             plan = make_plan(store, library, settings, parts=parts, rebuild=rebuild, model_revision=model_revision,
-                             only_item_ids=only_item_ids, legacy_store=legacy)
+                             only_item_ids=only_item_ids, legacy_store=legacy, export_chunking_key=export_layout)
             plan.notes.extend(notes)
             return plan
 

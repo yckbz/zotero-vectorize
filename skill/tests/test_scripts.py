@@ -12,7 +12,7 @@ from _zotero_fixture import home_env, write_zotero_prefs
 from test_sync import SyncTestCase
 
 from zvlib.cli import store_lock
-from zvlib.store import METADATA_FILE
+from zvlib.store import METADATA_FILE, STORE_META_FILE
 
 
 class ScriptsTest(SyncTestCase):
@@ -101,6 +101,16 @@ class ScriptsTest(SyncTestCase):
         report = json.loads(self.run_script("detect_zotero_paths.py").stdout)
         self.assertIn("numpy", report["missing_packages"])
         self.assertIn("pip install -r requirements.txt", report["notes"][0])
+
+    def test_first_update_of_a_plugin_export_applies_passage_flags(self) -> None:
+        header = json.loads((self.out / STORE_META_FILE).read_text())
+        header.pop("skill")
+        (self.out / STORE_META_FILE).write_text(json.dumps(header))
+        plain = json.loads(self.run_script("check_incremental_updates.py", *self.zotero_args()).stdout)["plan"]
+        self.assertEqual(plain["fulltext"]["to_index"], 0)
+        flagged = json.loads(self.run_script("check_incremental_updates.py", *self.zotero_args(),
+                                             "--max-pdf-pages", "0").stdout)["plan"]
+        self.assertEqual(flagged["fulltext"]["to_index_by_reason"], {"layout": 2})
 
     def test_model_list(self) -> None:
         models = json.loads(self.run_script("download_model.py", "--list").stdout)["models"]

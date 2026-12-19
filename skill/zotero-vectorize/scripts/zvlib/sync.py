@@ -318,8 +318,13 @@ def make_plan(
     model_revision: str | None = None,
     only_item_ids: set[int] | None = None,
     legacy_store: bool = False,
+    export_chunking_key: str | None = None,
 ) -> Plan:
-    """Compare the library with the store. Reads PDF files' signatures but never their text."""
+    """Compare the library with the store. Reads PDF files' signatures but never their text.
+
+    ``export_chunking_key`` is the passage layout assumed for passages a plugin export brought (the export does
+    not record it); passages are adopted only when it is the layout asked for. None assumes the asked layout.
+    """
     plan = Plan(settings=settings, parts=parts, rebuild=rebuild)
 
     if legacy_store:
@@ -359,7 +364,7 @@ def make_plan(
                        set(pending.get(METADATA) or []), selected)
     if FULLTEXT in parts:
         _plan_fulltext(plan, store, library, FULLTEXT in rebuild or FULLTEXT in plan.reset,
-                       set(pending.get(FULLTEXT) or []), only_item_ids)
+                       set(pending.get(FULLTEXT) or []), only_item_ids, export_chunking_key)
     if only_item_ids is not None:
         known = {item.item_id for item in library.items.values()}
         unknown = sorted(only_item_ids - known)
@@ -408,7 +413,7 @@ def export_time_ms(store: VectorStore) -> int | None:
 
 
 def _plan_fulltext(plan: Plan, store: VectorStore, library: LibrarySnapshot, rebuild: bool,
-                   pending: set[str], only_item_ids: set[int] | None) -> None:
+                   pending: set[str], only_item_ids: set[int] | None, export_chunking_key: str | None) -> None:
     def selected(item_id: int) -> bool:
         return only_item_ids is None or item_id in only_item_ids
 
@@ -435,6 +440,9 @@ def _plan_fulltext(plan: Plan, store: VectorStore, library: LibrarySnapshot, reb
                 plan.attachment_index.append(AttachmentTask(att, "moved", signature))
             elif signature is not None and (exported_at is None or signature.mtime_ms > exported_at):
                 plan.attachment_index.append(AttachmentTask(att, "changed", signature))
+            elif signature is not None and export_chunking_key not in (None, chunking_key):
+                # Another passage layout was asked for (for example --max-pdf-pages): cut the PDF that way.
+                plan.attachment_index.append(AttachmentTask(att, "layout", signature))
             else:
                 plan.attachment_adopt.append((att, signature))
             continue

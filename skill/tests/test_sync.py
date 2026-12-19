@@ -50,7 +50,8 @@ class SyncTestCase(unittest.TestCase):
         finally:
             reader.close()
 
-    def sync(self, embedder=None, *, parts=PARTS, rebuild=(), settings=None, only=None, expect_blocked=False):
+    def sync(self, embedder=None, *, parts=PARTS, rebuild=(), settings=None, only=None, expect_blocked=False,
+             export_chunking_key=None):
         """Plan and run one update from a fresh snapshot; returns (plan, result, store)."""
         embedder = embedder or FakeEmbedder()
         try:
@@ -59,7 +60,8 @@ class SyncTestCase(unittest.TestCase):
             store, legacy = VectorStore(directory=self.out), True
         library = self.library()
         plan = make_plan(store, library, settings or Settings(), parts=parts, rebuild=rebuild,
-                         model_revision=embedder.revision, only_item_ids=only, legacy_store=legacy)
+                         model_revision=embedder.revision, only_item_ids=only, legacy_store=legacy,
+                         export_chunking_key=export_chunking_key)
         if expect_blocked:
             self.assertTrue(plan.blockers)
             return plan, None, store
@@ -357,6 +359,19 @@ class ModelAndRebuildTest(SyncTestCase):
         self.assertEqual({record.entry["item_key"] for record in store.chunks[(1, "PDFKEY01")]}, {"PAPER002"})
         self.assertNotIn((1, "PAPER001"), store.items)
         plan, _, _ = self.sync()
+        self.assertFalse(plan.has_changes)
+
+    def test_passage_layout_asked_for_on_adoption_is_applied(self) -> None:
+        exported = Settings(max_pdf_pages=1)  # the plugin read only the first page of each PDF
+        self.sync(settings=exported)
+        header = json.loads((self.out / STORE_META_FILE).read_text())
+        header.pop("skill")
+        (self.out / STORE_META_FILE).write_text(json.dumps(header))
+        everything = Settings(max_pdf_pages=0)  # --max-pdf-pages 0 on the first update
+        plan, _, store = self.sync(settings=everything, export_chunking_key=exported.chunking_key)
+        self.assertEqual(sorted(t.reason for t in plan.attachment_index), ["layout", "layout"])
+        self.assertIn(3, {record.entry["page_index"] for record in store.chunks[(1, "PDFKEY01")]})
+        plan, _, _ = self.sync(settings=everything)
         self.assertFalse(plan.has_changes)
 
     def test_pdf_replaced_after_the_plugin_export_is_read_again(self) -> None:
