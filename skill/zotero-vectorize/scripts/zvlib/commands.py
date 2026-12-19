@@ -105,6 +105,12 @@ def _sync(args: argparse.Namespace, directory: Path, parts: tuple[str, ...], reb
         embedder = None
         if plan.needs_embedder:
             embedder = load_embedder(settings, args, paths)
+            if revision is None and not legacy and getattr(args, "max_seq_length", None) is None:
+                # The model was only now installed: its files tell the token limit a plugin export was made with.
+                inferred = store_max_seq_length(store, settings.model_id, embedder.revision)
+                if inferred and inferred != settings.max_seq_length:
+                    settings = replace(settings, max_seq_length=inferred)
+                    embedder = load_embedder(settings, args, paths)
             if embedder.revision != revision:
                 plan = plan_with(embedder.revision)
                 report["plan"] = plan.report(preview)
