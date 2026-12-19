@@ -186,6 +186,10 @@ class IncrementalTest(SyncTestCase):
         self.z.pdf_path("PDFKEY03").write_bytes(b"broken")
         _, _, store = self.sync()
         self.assertEqual(store.attachment_state["1/PDFKEY03"]["status"], "error")
+        # The stored error names the file but not where it lives.
+        self.assertIn("paper.pdf", store.attachment_state["1/PDFKEY03"]["error"])
+        for name in (METADATA_FILE, FULLTEXT_FILE, STORE_META_FILE):
+            self.assertNotIn(str(self.root), (self.out / name).read_text(encoding="utf-8"))
         plan, _, _ = self.sync()
         self.assertIn(("PDFKEY03", "retry"), [(t.attachment.attachment_key, t.reason) for t in plan.attachment_index])
 

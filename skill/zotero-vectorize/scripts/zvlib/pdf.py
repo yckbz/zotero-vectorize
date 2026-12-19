@@ -52,6 +52,20 @@ def require_pymupdf() -> None:
     _pymupdf()
 
 
+def without_path(message: str, path: Path) -> str:
+    """The message with the file's location replaced by its name. Errors are stored in the index, which must not
+    reveal where the library lives on this computer."""
+    spellings = {str(path), path.as_posix()}
+    try:
+        resolved = path.resolve()
+        spellings |= {str(resolved), resolved.as_posix()}
+    except OSError:
+        pass
+    for spelling in sorted(spellings, key=len, reverse=True):
+        message = message.replace(spelling, path.name)
+    return message
+
+
 def extract_pdf_pages(path: Path | None, max_pages: int, min_text_length: int = MIN_TEXT_LENGTH) -> PdfText:
     """Text of the first ``max_pages`` pages (all pages when ``max_pages`` is 0 or less).
 
@@ -68,7 +82,7 @@ def extract_pdf_pages(path: Path | None, max_pages: int, min_text_length: int = 
             count = min(total, max_pages) if max_pages > 0 else total
             raw_pages = [document.load_page(index).get_text("text") for index in range(count)]
     except Exception as error:  # noqa: BLE001 - PyMuPDF raises various types for damaged files
-        return PdfText("error", error=f"{type(error).__name__}: {error}")
+        return PdfText("error", error=without_path(f"{type(error).__name__}: {error}", path))
     pages = pages_from_texts(raw_pages)
     if max_pages > 0:
         pages = [page for page in pages if page.page_index < max_pages]
