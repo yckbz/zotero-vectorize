@@ -269,6 +269,8 @@ def _fetch(url: str, destination: Path, label: str, log: Callable[[str], None]) 
                     log(f"Downloading {label}: {loaded * 100 // total}% of {total / 1e6:.0f} MB")
     if loaded == 0:
         raise OSError(f"Empty response from {url}")
+    if total and loaded != total:  # the connection closed early without an error
+        raise OSError(f"Incomplete download from {url}: {loaded} of {total} bytes")
 
 
 def _download_first(urls: list[str], destination: Path, label: str, log: Callable[[str], None]) -> str:
