@@ -643,6 +643,11 @@ def run_plan(
         else:
             pending[FULLTEXT] = sorted(library_item_ref(*task.attachment.ref) for task in plan.attachment_index)
     store.skill["pending_rebuild"] = pending
+    if plan.reset:
+        # Write the emptied store before embedding anything. A save writes three files one after another, and an
+        # interruption between them must never leave new vectors under the old header, or old ones under the new
+        # header: from here on every file holds no vectors or vectors of the model the header names.
+        store.save()
 
     last_save = time.monotonic()
 

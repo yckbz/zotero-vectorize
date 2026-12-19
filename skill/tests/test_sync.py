@@ -8,10 +8,12 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from _zotero_fixture import FakeEmbedder, ZoteroFixture, page_text, write_pdf
 
 from zvlib.embedding import DEFAULT_MODEL, embedding_profile_id
+from zvlib import store as store_module
 from zvlib.store import FULLTEXT_FILE, METADATA_FILE, STORE_META_FILE, LegacyStoreError, VectorStore
 from zvlib.sync import FULLTEXT, METADATA, PARTS, Settings, infer_max_seq_length, make_plan, run_plan
 from zvlib.zotero_db import ZoteroReader, snapshot_database
@@ -253,6 +255,38 @@ class ModelAndRebuildTest(SyncTestCase):
         self.assertEqual(store.model, other.model_id)
         self.assertEqual(store.chunk_count, 0)
         self.assertEqual(len(store.items), 2)
+
+    def test_model_switch_interrupted_while_saving_never_mixes_vectors(self) -> None:
+        self.sync()
+        before = {entry["item_key"]: entry["embedding"]
+                  for entry in json.loads((self.out / METADATA_FILE).read_text())}
+
+        class OtherModel(FakeEmbedder):
+            def _vector(self, text: str):
+                return super()._vector("other model: " + text)
+
+        other = OtherModel(model_id="Xenova/all-MiniLM-L6-v2")
+        original = store_module._write_json_lines
+        failing = {"on": False}
+
+        def write(path, entries):
+            entries = list(entries)
+            if failing["on"] or (path.name == FULLTEXT_FILE and wrote_vectors["metadata"]):
+                failing["on"] = True  # the disk stays full from here on
+                raise OSError("No space left on device")
+            wrote_vectors["metadata"] |= path.name == METADATA_FILE and bool(entries)
+            original(path, iter(entries))
+
+        wrote_vectors = {"metadata": False}
+        with mock.patch.object(store_module, "_write_json_lines", write), self.assertRaises(OSError):
+            self.sync(other, settings=Settings(model_id=other.model_id), parts=(METADATA,), rebuild=(METADATA,))
+        header = json.loads((self.out / STORE_META_FILE).read_text())
+        on_disk = {entry["item_key"]: entry["embedding"] for entry in json.loads((self.out / METADATA_FILE).read_text())}
+        if header["model"] != other.model_id:
+            self.assertTrue(all(on_disk[key] == before[key] for key in on_disk), "new vectors under the old header")
+        else:
+            self.assertEqual(header["embedding_profile_id"], other.profile_id)
+            self.assertEqual(json.loads((self.out / FULLTEXT_FILE).read_text()), [])
 
     def test_changed_model_files_block_updates(self) -> None:
         self.sync()
