@@ -36,7 +36,7 @@ def main() -> int:
 
     if args.list:
         cli.print_json({"models": [
-            {"id": preset.id, "dimensions": preset.dims, "size": preset.size_label,
+            {"id": preset.id, "dimensions": preset.dimensions, "size": preset.size_label,
              "cross_lingual": preset.cross_lingual, "description": preset.description,
              "default": preset.id == DEFAULT_MODEL}
             for preset in MODEL_PRESETS.values()]})

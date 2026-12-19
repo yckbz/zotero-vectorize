@@ -87,6 +87,12 @@ class ScriptsTest(SyncTestCase):
         report = json.loads(self.run_script("check_incremental_updates.py", *fresh).stdout)
         self.assertEqual(report["plan"]["settings"]["chunking"]["chunk_overlap"], 128)
 
+    def test_model_list(self) -> None:
+        models = json.loads(self.run_script("download_model.py", "--list").stdout)["models"]
+        default = [model for model in models if model["default"]]
+        self.assertEqual([model["id"] for model in default], ["Xenova/paraphrase-multilingual-MiniLM-L12-v2"])
+        self.assertEqual(default[0]["dimensions"], 384)
+
     def test_model_change_is_blocked(self) -> None:
         process = self.run_script("check_incremental_updates.py", *self.zotero_args(),
                                   "--model", "Xenova/all-MiniLM-L6-v2", expect=2)
