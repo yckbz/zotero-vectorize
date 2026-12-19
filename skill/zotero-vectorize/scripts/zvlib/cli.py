@@ -240,13 +240,14 @@ def download_mirror(args: argparse.Namespace) -> str:
 # --- Model -------------------------------------------------------------------------------------------------------
 
 def find_model(model_id: str, args: argparse.Namespace, zotero_data_dir: Path | None, *,
-               allow_download: bool = False) -> ResolvedModel:
+               allow_download: bool = False, download_to_model_dir: bool = False) -> ResolvedModel:
     """The model's files: --model-dir, else the plugin's copy, else the skill's cache (downloading when allowed)."""
     model_dir = getattr(args, "model_dir", None)
     return resolve_model(
         model_id, model_dir=Path(model_dir) if model_dir else None, zotero_data_dir=zotero_data_dir,
         plugin_custom_dir=plugin_preferences().model_dir_for(model_id), allow_download=allow_download,
-        offline=bool(getattr(args, "offline", False)), mirror=download_mirror(args), log=stderr_log,
+        download_to_model_dir=download_to_model_dir, offline=bool(getattr(args, "offline", False)),
+        mirror=download_mirror(args), log=stderr_log,
     )
 
 

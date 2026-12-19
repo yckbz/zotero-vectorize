@@ -18,6 +18,8 @@ Start with `python scripts/detect_zotero_paths.py --output-dir <store-dir>`: it 
 
 **"The embedding model ... is not installed".** Build and update scripts only report this with `--offline` (or `ZOTERO_VECTORIZE_OFFLINE`, `HF_HUB_OFFLINE`); otherwise they download the model. Install it with `python scripts/download_model.py`, or pass `--model-dir` with a folder holding `tokenizer.json` and an ONNX model. The plugin's copy under `<data-dir>/zotero-vectorize/models/` is used automatically.
 
+**"... has no usable model files".** The folder given with `--model-dir` or `ZOTERO_VECTORIZE_MODEL_DIR` lacks `tokenizer.json` or an ONNX model. Nothing is downloaded into such a folder: point it at the folder that holds the files (often the files sit in a subfolder), or fill it with `python scripts/download_model.py --model-dir <folder>`.
+
 **Download is slow, stalls or fails.** Each file is tried on huggingface.co and then hf-mirror.com, and a transfer that stalls for 30 seconds fails over. Use `--mirror hf-mirror` to try the mirror first, or set `HF_ENDPOINT` to another mirror. Without network access, download the model elsewhere (or copy the plugin's model folder) and pass `--model-dir`.
 
 **Search warns that semantic search is off.** The store's model is not installed here (search never downloads), or the store was made with a remote engine (Ollama, OpenAI-compatible API) the skill cannot run. Results then rank by query words only. Install the model as above to get hybrid results.

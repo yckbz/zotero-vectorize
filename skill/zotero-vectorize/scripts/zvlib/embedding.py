@@ -183,21 +183,33 @@ def resolve_model(
     zotero_data_dir: Path | None = None,
     plugin_custom_dir: Path | None = None,
     allow_download: bool = True,
+    download_to_model_dir: bool = False,
     offline: bool = False,
     mirror: str = "huggingface",
     log: Callable[[str], None] | None = None,
 ) -> ResolvedModel:
     """Find a model's files, downloading them into the cache when allowed.
 
-    An explicit ``model_dir`` (or ``ZOTERO_VECTORIZE_MODEL_DIR``) is the only place used. Otherwise the Zotero
-    plugin's copy is reused when it has the model (the folder set in the plugin, ``plugin_custom_dir``, then the
-    plugin's own model folder), then the skill's cache. Downloads go to the cache, or to an explicit
-    ``model_dir``, never into the plugin's folders.
+    An explicit ``model_dir`` (or ``ZOTERO_VECTORIZE_MODEL_DIR``) is the only place used, and nothing is
+    downloaded into it unless ``download_to_model_dir`` is set (download_model.py). Otherwise the Zotero plugin's
+    copy is reused when it has the model (the folder set in the plugin, ``plugin_custom_dir``, then the plugin's
+    own model folder), then the skill's cache, where downloads go. The plugin's folders are only read.
     """
     env_dir = os.environ.get("ZOTERO_VECTORIZE_MODEL_DIR")
     if model_dir is not None or env_dir:
         directory = Path(model_dir if model_dir is not None else env_dir).expanduser()
-        candidates = [(directory, "model-dir" if model_dir is not None else "env")]
+        files = find_model_files(directory)
+        if files:
+            return ResolvedModel(model_id, files, "model-dir" if model_dir is not None else "env")
+        if not (download_to_model_dir and allow_download) or offline_requested(offline):
+            origin = "--model-dir" if model_dir is not None else "$ZOTERO_VECTORIZE_MODEL_DIR"
+            raise ModelNotAvailable(
+                f"{directory} ({origin}) has no usable model files: it needs tokenizer.json and an ONNX model "
+                f"(model_quantized.onnx or model.onnx, possibly under onnx/). Point it at the folder that holds them, "
+                f"or download into it with `python scripts/download_model.py --model {model_id} --model-dir "
+                f"<folder>`."
+            )
+        candidates = [(directory, "model-dir")]
         download_dir = directory
     else:
         candidates = []

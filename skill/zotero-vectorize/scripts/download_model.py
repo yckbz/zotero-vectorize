@@ -45,7 +45,7 @@ def main() -> int:
     if model_id not in MODEL_PRESETS:
         stderr_log(f"Note: {model_id} is not one of the plugin's models; it needs tokenizer.json and an ONNX file.")
     paths = cli.zotero_paths(args)
-    resolved = cli.find_model(model_id, args, paths.data_dir, allow_download=True)
+    resolved = cli.find_model(model_id, args, paths.data_dir, allow_download=True, download_to_model_dir=True)
     embedder = OnnxEmbedder(model_id, resolved.files, DEFAULT_MAX_SEQ_LENGTH)
     cli.print_json({
         "model": model_id,

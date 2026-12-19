@@ -12,7 +12,7 @@ from unittest import mock
 from _zotero_fixture import home_env, write_zotero_prefs
 from test_sync import SyncTestCase
 
-from zvlib.embedding import DEFAULT_MODEL, resolve_model
+from zvlib.embedding import DEFAULT_MODEL, ModelNotAvailable, resolve_model
 from zvlib.plugin_prefs import IGNORE_ENV, PREF_BRANCH, parse_plugin_preferences, read_plugin_preferences
 from zvlib.store import STORE_META_FILE, VectorStore
 from zvlib.sync import Settings, plugin_settings_notes, resolve_settings
@@ -100,6 +100,21 @@ class ReadTest(unittest.TestCase):
             resolved = resolve_model(DEFAULT_MODEL, zotero_data_dir=self.home / "Zotero", plugin_custom_dir=folder,
                                      allow_download=False)
         self.assertEqual((resolved.source, resolved.files.directory), ("zotero-plugin", folder))
+
+    def test_explicit_model_folder_is_never_downloaded_into(self) -> None:
+        empty = self.home / "empty"
+        empty.mkdir()
+        with mock.patch("zvlib.embedding.download_model", side_effect=AssertionError("downloaded")) as download, \
+                mock.patch.dict(os.environ, {"ZOTERO_VECTORIZE_MODEL_DIR": str(empty)}):
+            os.environ.pop("ZOTERO_VECTORIZE_OFFLINE", None)
+            os.environ.pop("HF_HUB_OFFLINE", None)
+            for explicit in ({"model_dir": empty}, {}):  # the flag, then the environment variable
+                with self.subTest(**{key: str(value) for key, value in explicit.items()}), \
+                        self.assertRaisesRegex(ModelNotAvailable, "has no usable model files"):
+                    resolve_model(DEFAULT_MODEL, allow_download=True, **explicit)
+            with self.assertRaisesRegex(AssertionError, "downloaded"):  # download_model.py may
+                resolve_model(DEFAULT_MODEL, model_dir=empty, allow_download=True, download_to_model_dir=True)
+        download.assert_called_once()
 
 
 class FollowTest(SyncTestCase):
