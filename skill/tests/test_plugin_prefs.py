@@ -128,6 +128,18 @@ class FollowTest(SyncTestCase):
         self.assertEqual(notes, ["Following the Zotero plugin's settings: max_seq_length 256, chunk_overlap 256, "
                                  "max_pdf_pages 0."])
 
+    def test_building_metadata_first_keeps_the_plugin_passage_settings(self) -> None:
+        # The order SKILL.md gives: build_metadata_vectors.py, then build_fulltext_vectors.py.
+        self.sync(parts=("metadata",), rebuild=("metadata",), settings=resolve_settings(None, {}, self.plugin))
+        settings = resolve_settings(VectorStore.load(self.out), {}, self.plugin)
+        self.assertEqual((settings.chunk_overlap, settings.max_pdf_pages), (256, 0))
+        # A store that recorded no passage settings yet takes the plugin's.
+        header = json.loads((self.out / STORE_META_FILE).read_text())
+        header["skill"].pop("chunking")
+        (self.out / STORE_META_FILE).write_text(json.dumps(header))
+        settings = resolve_settings(VectorStore.load(self.out), {}, self.plugin)
+        self.assertEqual((settings.chunk_overlap, settings.max_pdf_pages), (256, 0))
+
     def test_flags_come_first(self) -> None:
         overrides = {"chunk_overlap": 64, "max_seq_length": None}
         settings = resolve_settings(None, overrides, self.plugin)

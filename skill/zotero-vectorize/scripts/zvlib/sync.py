@@ -143,10 +143,13 @@ def resolve_settings(store: VectorStore | None, overrides: dict, plugin: PluginP
     so updates never change its passages or vectors unasked. A new store, or one the plugin exported (which
     records only its model), takes the plugin's settings where the user changed them, else the plugin's defaults.
     """
+    plugin_values = plugin.index_settings() if plugin else {}
     if store is not None and store.has_skill_state:
         base = recorded_settings(store) or Settings()
+        if not isinstance(store.skill.get("chunking"), dict):  # no passage settings recorded yet
+            base = replace(base, **{key: value for key, value in plugin_values.items() if key in CHUNKING_FIELDS})
     else:
-        base = replace(Settings(), **(plugin.index_settings() if plugin else {}))
+        base = replace(Settings(), **plugin_values)
         if store is not None and store.engine == ENGINE and store.model:
             base = replace(base, model_id=store.model)
     return replace(base, **{key: value for key, value in overrides.items() if value is not None}).validate()
@@ -622,8 +625,8 @@ def run_plan(
         str(lib.library_id): {"type": lib.type, "group_id": lib.group_id, "name": lib.name}
         for lib in library.libraries.values()
     }
-    if FULLTEXT in plan.parts:
-        store.skill["chunking"] = settings.chunking_state()
+    # Recorded with every part, so building metadata first does not lose the passage settings it resolved.
+    store.skill["chunking"] = settings.chunking_state()
 
     # A same-model rebuild replaces entries one at a time; remember what is left so an interruption can resume.
     pending = store.skill.get("pending_rebuild") if isinstance(store.skill.get("pending_rebuild"), dict) else {}
