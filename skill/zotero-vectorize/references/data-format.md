@@ -97,7 +97,7 @@ The plugin ignores this key. The skill keeps in it:
 - `pending_rebuild`: entries a rebuild has not redone yet, when it was interrupted;
 - `history`: the last 20 runs, with their counts.
 
-A store without this key (a plugin export) gets it on its first update. The export records no file signatures, so its passages are kept only for PDFs not modified since the export (`updated_at`, remembered as `skill.export_updated_at`); PDFs modified later are read again, and their passages whose text did not change keep their vectors. The export must carry an `embedding_profile_id`: the plugin's export of a "Legacy or imported" index does not, and needs a rebuild.
+A store without this key (a plugin export) gets it on its first update. The export records no file signatures, so its passages are kept only for PDFs not modified since the export and still attached to the item the passages name (`updated_at`, remembered as `skill.export_updated_at`); PDFs modified later are read again, and their passages whose text did not change keep their vectors. The export must carry an `embedding_profile_id`: the plugin's export of a "Legacy or imported" index does not, and needs a rebuild.
 
 ## Skill 1.x stores
 

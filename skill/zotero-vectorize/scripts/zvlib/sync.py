@@ -427,9 +427,13 @@ def _plan_fulltext(plan: Plan, store: VectorStore, library: LibrarySnapshot, reb
 
         if state is None and existing and not rebuild:
             # Passages without skill state come from a store the plugin exported. The export records no file
-            # signatures, so passages are kept only for files not modified since the export; others are read again
-            # (passages whose text did not change keep their vectors).
-            if signature is not None and (exported_at is None or signature.mtime_ms > exported_at):
+            # signatures, so passages are kept only for files not modified since the export, and only while the
+            # PDF still belongs to the item they name (it may have been moved, or its item merged into another).
+            # Others are read again; passages whose text did not change keep their vectors.
+            moved = str(existing[0].entry.get("item_key") or "") != att.parent_key
+            if signature is not None and moved:
+                plan.attachment_index.append(AttachmentTask(att, "moved", signature))
+            elif signature is not None and (exported_at is None or signature.mtime_ms > exported_at):
                 plan.attachment_index.append(AttachmentTask(att, "changed", signature))
             else:
                 plan.attachment_adopt.append((att, signature))

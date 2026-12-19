@@ -341,6 +341,24 @@ class ModelAndRebuildTest(SyncTestCase):
         plan, _, _ = self.sync()
         self.assertFalse(plan.has_changes)
 
+    def test_pdf_moved_after_the_plugin_export_is_cited_under_its_new_item(self) -> None:
+        self.sync()
+        header = json.loads((self.out / STORE_META_FILE).read_text())
+        header.pop("skill")
+        (self.out / STORE_META_FILE).write_text(json.dumps(header))
+        # After the export the paper is merged into the other one: its PDF moves there and it goes to the trash.
+        self.z.conn.execute("UPDATE itemAttachments SET parentItemID = ? WHERE itemID = "
+                            "(SELECT itemID FROM items WHERE key = 'PDFKEY01')", (self.other,))
+        self.z.delete_item(self.paper)
+        plan, result, store = self.sync()
+        self.assertEqual([(t.attachment.attachment_key, t.reason) for t in plan.attachment_index],
+                         [("PDFKEY01", "moved")])
+        self.assertEqual(result.attachments_adopted, 1)
+        self.assertEqual({record.entry["item_key"] for record in store.chunks[(1, "PDFKEY01")]}, {"PAPER002"})
+        self.assertNotIn((1, "PAPER001"), store.items)
+        plan, _, _ = self.sync()
+        self.assertFalse(plan.has_changes)
+
     def test_pdf_replaced_after_the_plugin_export_is_read_again(self) -> None:
         self.sync()
         header = json.loads((self.out / STORE_META_FILE).read_text())
