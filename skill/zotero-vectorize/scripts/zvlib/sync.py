@@ -19,6 +19,7 @@ from __future__ import annotations
 import sys
 import time
 from dataclasses import dataclass, field, replace
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
@@ -389,6 +390,20 @@ def _plan_metadata(plan: Plan, store: VectorStore, library: LibrarySnapshot, reb
             plan.metadata_remove.append(ref)
 
 
+def export_time_ms(store: VectorStore) -> int | None:
+    """When the plugin exported the store's passages (milliseconds since the epoch), or None when unknown."""
+    stamp = store.skill.get("export_updated_at") if store.has_skill_state else store.header.get("updated_at")
+    if not isinstance(stamp, str) or not stamp.strip():
+        return None
+    try:
+        moment = datetime.fromisoformat(stamp.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return int(moment.timestamp() * 1000)
+
+
 def _plan_fulltext(plan: Plan, store: VectorStore, library: LibrarySnapshot, rebuild: bool,
                    pending: set[str], only_item_ids: set[int] | None) -> None:
     def selected(item_id: int) -> bool:
@@ -398,6 +413,7 @@ def _plan_fulltext(plan: Plan, store: VectorStore, library: LibrarySnapshot, reb
     chunks = {} if reset else store.chunks
     states = {} if reset else (store.attachment_state if store.has_skill_state else {})
     chunking_key = plan.settings.chunking_key
+    exported_at = export_time_ms(store)
     for ref, att in sorted(library.attachments.items()):
         if not selected(att.parent_item_id):
             continue
@@ -407,8 +423,13 @@ def _plan_fulltext(plan: Plan, store: VectorStore, library: LibrarySnapshot, reb
         signature = file_signature(att.path, previous=state) if att.path else None
 
         if state is None and existing and not rebuild:
-            # Passages without skill state come from a store the plugin exported: keep them as they are.
-            plan.attachment_adopt.append((att, signature))
+            # Passages without skill state come from a store the plugin exported. The export records no file
+            # signatures, so passages are kept only for files not modified since the export; others are read again
+            # (passages whose text did not change keep their vectors).
+            if signature is not None and (exported_at is None or signature.mtime_ms > exported_at):
+                plan.attachment_index.append(AttachmentTask(att, "changed", signature))
+            else:
+                plan.attachment_adopt.append((att, signature))
             continue
         if signature is None:
             if rebuild or existing or not state or state.get("status") != "missing":
@@ -561,6 +582,9 @@ def run_plan(
     """Carry out a plan and save the store. Progress is saved periodically and when the run is interrupted."""
     if plan.blockers:
         raise RuntimeError("The plan has blockers: " + " ".join(plan.blockers))
+    if not store.has_skill_state and not store.is_empty() and store.header.get("updated_at"):
+        # Saving replaces updated_at; keep the export's time for passages adopted later (an interrupted first run).
+        store.skill.setdefault("export_updated_at", store.header["updated_at"])
     if plan.needs_embedder and embedder is None:
         raise RuntimeError("This plan embeds text but no embedder was given")
     if embedder is not None and embedder.model_id != plan.settings.model_id:

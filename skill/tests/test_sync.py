@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -303,6 +304,27 @@ class ModelAndRebuildTest(SyncTestCase):
         self.assertEqual(result.attachments_adopted, 2)
         self.assertEqual(embedder.embedded, [])
         self.assertEqual(store.attachment_state["1/PDFKEY01"]["status"], "indexed")
+        plan, _, _ = self.sync()
+        self.assertFalse(plan.has_changes)
+
+    def test_pdf_replaced_after_the_plugin_export_is_read_again(self) -> None:
+        self.sync()
+        header = json.loads((self.out / STORE_META_FILE).read_text())
+        header.pop("skill")
+        (self.out / STORE_META_FILE).write_text(json.dumps(header))
+        # After the export the first PDF is replaced by a one-page version whose text sits on page 1.
+        path = self.z.pdf_path("PDFKEY01")
+        write_pdf(path, [page_text("replacement", 30)])
+        later = time.time() + 60
+        os.utime(path, (later, later))
+        embedder = FakeEmbedder()
+        plan, result, store = self.sync(embedder)
+        self.assertEqual([(t.attachment.attachment_key, t.reason) for t in plan.attachment_index],
+                         [("PDFKEY01", "changed")])
+        self.assertEqual(result.attachments_adopted, 1)  # the untouched PDF
+        self.assertEqual({record.entry["page_index"] for record in store.chunks[(1, "PDFKEY01")]}, {0})
+        self.assertTrue(all("replacement" in record.entry["text"] for record in store.chunks[(1, "PDFKEY01")]))
+        self.assertEqual(store.skill["export_updated_at"], header["updated_at"])
         plan, _, _ = self.sync()
         self.assertFalse(plan.has_changes)
 
