@@ -370,6 +370,20 @@ class ModelAndRebuildTest(SyncTestCase):
         plan, _, _ = self.sync()
         self.assertFalse(plan.has_changes)
 
+    def test_missing_pdf_loses_its_passages_on_the_first_update_of_an_export(self) -> None:
+        self.sync()
+        header = json.loads((self.out / STORE_META_FILE).read_text())
+        header.pop("skill")
+        (self.out / STORE_META_FILE).write_text(json.dumps(header))
+        self.z.pdf_path("PDFKEY02").unlink()
+        plan, result, store = self.sync()
+        self.assertEqual([att.attachment_key for att in plan.attachment_missing], ["PDFKEY02"])
+        self.assertEqual(result.attachments_adopted, 1)
+        self.assertNotIn((1, "PDFKEY02"), store.chunks)
+        self.assertEqual(store.attachment_state["1/PDFKEY02"]["status"], "missing")
+        plan, _, _ = self.sync()
+        self.assertFalse(plan.has_changes)
+
     def test_passage_layout_asked_for_on_adoption_is_applied(self) -> None:
         exported = Settings(max_pdf_pages=1)  # the plugin read only the first page of each PDF
         self.sync(settings=exported)

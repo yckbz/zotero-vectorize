@@ -446,17 +446,17 @@ def _plan_fulltext(plan: Plan, store: VectorStore, library: LibrarySnapshot, reb
         existing = chunks.get(ref, [])
         signature = file_signature(att.path, previous=state) if att.path else None
 
-        if state is None and existing and not rebuild:
+        if state is None and existing and not rebuild and signature is not None:
             # Passages without skill state come from a store the plugin exported. The export records no file
             # signatures, so passages are kept only for files not modified since the export, and only while the
             # PDF still belongs to the item they name (it may have been moved, or its item merged into another).
-            # Others are read again; passages whose text did not change keep their vectors.
-            moved = str(existing[0].entry.get("item_key") or "") != att.parent_key
-            if signature is not None and moved:
+            # Others are read again; passages whose text did not change keep their vectors. A missing file loses
+            # its passages below, as on any update.
+            if str(existing[0].entry.get("item_key") or "") != att.parent_key:
                 plan.attachment_index.append(AttachmentTask(att, "moved", signature))
-            elif signature is not None and (exported_at is None or signature.mtime_ms > exported_at):
+            elif exported_at is None or signature.mtime_ms > exported_at:
                 plan.attachment_index.append(AttachmentTask(att, "changed", signature))
-            elif signature is not None and export_chunking_key not in (None, chunking_key):
+            elif export_chunking_key not in (None, chunking_key):
                 # Another passage layout was asked for (for example --max-pdf-pages): cut the PDF that way.
                 plan.attachment_index.append(AttachmentTask(att, "layout", signature))
             else:
