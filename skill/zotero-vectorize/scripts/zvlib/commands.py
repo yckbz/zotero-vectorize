@@ -68,7 +68,9 @@ def _sync(args: argparse.Namespace, directory: Path, parts: tuple[str, ...], reb
             settings = replace(settings, max_seq_length=inferred)
     notes = plugin_settings_notes(known_store, settings, plugin_preferences(), overrides, parts)
 
-    with open_library(args, paths, directory / SNAPSHOT_DIR) as (library, _reader, snapshot):
+    # A check only reads: its snapshot goes to a temporary folder, so it never writes into the store's directory.
+    snapshot_dir = directory / SNAPSHOT_DIR if apply_changes else None
+    with open_library(args, paths, snapshot_dir) as (library, _reader, snapshot):
 
         def plan_with(model_revision: str | None):
             plan = make_plan(store, library, settings, parts=parts, rebuild=rebuild, model_revision=model_revision,

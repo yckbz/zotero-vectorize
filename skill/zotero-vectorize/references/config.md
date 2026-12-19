@@ -93,7 +93,7 @@ The defaults and ranges are the plugin's. Each setting comes from the first of t
   vector_store_metadata.json    model, counts and the skill's update state
   README.md                     summary of the store, rewritten on every update
   *.json.bak.1, *.json.bak.2    the two previous versions of each file
-  snapshots/                    the last two database snapshots
+  snapshots/                    the last two database snapshots taken by builds and updates (checks use a temporary copy)
   .zotero-vectorize.lock        locked while a build or update runs, so two cannot run at once
 ```
 

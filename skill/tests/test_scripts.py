@@ -46,6 +46,12 @@ class ScriptsTest(SyncTestCase):
         self.assertEqual(report["plan"]["metadata"]["to_embed"], 1)
         self.assertFalse(report["plan"]["up_to_date"])
         self.assertEqual((self.out / METADATA_FILE).read_bytes(), before)
+        snapshots = sorted((self.out / "snapshots").glob("*"))
+        self.run_script("check_incremental_updates.py", *self.zotero_args())
+        self.assertEqual(sorted((self.out / "snapshots").glob("*")), snapshots)  # checks take no snapshot here
+        fresh = self.root / "not-built-yet"
+        self.run_script("check_incremental_updates.py", "--data-dir", str(self.z.root), "--output-dir", str(fresh))
+        self.assertFalse(fresh.exists())
 
     def test_update_without_model_fails_fast_with_guidance(self) -> None:
         self.z.set_field(self.other, "title", "Changed")
